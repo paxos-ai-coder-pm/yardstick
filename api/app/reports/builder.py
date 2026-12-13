@@ -333,7 +333,7 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
                    if failed else []),
     }
 
-    # ---- recommendations (rule-based, preliminary)
+    # ---- recommendations
     recs = []
     if cand and cand is not base and base:
         t = cand.get("tests") or {}
@@ -356,10 +356,34 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
     for k, v in by_type.most_common(2):
         if k in TAXONOMY:
             recs.append(f"{label(k)} ({v} run{'s' if v != 1 else ''}): {TAXONOMY[k][2]}")
+    # The optimization engine, on this experiment's runs and constraints.
+    engine_rows = []
+    if exp.data_source in ("live", "demo") and base:
+        from ..optimizer import analyze
+
+        arm0 = next(a for a in exp.arms if a.id == base["arm_id"])
+        cons = {k: v for k, v in ((exp.config or {}).get("constraints") or {}).items() if v is not None}
+        try:
+            eng = analyze(db, exp.data_source, cons, "balanced", [exp.id],
+                          {"agent_configuration_id": arm0.agent_configuration_id, "provider_key": arm0.provider_key,
+                           "model_id": arm0.model_id}, save=False)
+        except Exception:  # noqa: BLE001 - a report must still build if the engine can't run
+            eng = {}
+        for r in eng.get("recommendations", []):
+            engine_rows.append([r["title"], r["recommended_configuration"],
+                                "—" if r["expected_cost_reduction_pct"] is None else f"{r['expected_cost_reduction_pct']:+.1f}%",
+                                r["expected_quality_impact"], r["sample_size"], r["uncertainty"], r["risks"],
+                                r["validation_experiment"]])
+        if eng.get("limiting_factors"):
+            recs = [f"No configuration meets every constraint. {x}" for x in eng["limiting_factors"]] + recs
     s["recommendations"] = {
-        "paragraphs": ["Preliminary recommendations, derived from this experiment by fixed rules. The optimization "
-                       "engine that searches configurations arrives in Phase 3."],
+        "paragraphs": ["From the optimization engine, using only this experiment's measured runs and its business "
+                       "constraints. Cost changes are measured on shared tasks; anything projected beyond them is "
+                       "labeled as a prediction in the app. Failure-driven actions follow."],
         "bullets": recs or ["No recommendation: the experiment needs more graded runs."],
+        "tables": [table("Engine recommendations", ["Recommendation", "Recommended configuration", "Cost change",
+                                                     "Quality impact", "Shared tasks", "Uncertainty", "Risks", "Validation"],
+                         engine_rows)] if engine_rows else [],
     }
 
     # ---- projected annual savings

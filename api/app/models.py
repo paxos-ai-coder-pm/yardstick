@@ -167,6 +167,8 @@ class Experiment(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft")
     # draft | queued | running | paused | completed | cancelled | failed | budget_exhausted
     data_source: Mapped[str] = mapped_column(String(10), default="live")
+    # For imported experiments: "lolo" or "9to5". None for Yardstick's own.
+    source_system: Mapped[str | None] = mapped_column(String(20))
     estimate: Mapped[dict | None] = mapped_column(JSON)
     confirmed_cost_usd: Mapped[float | None] = mapped_column(Float)
     judge_model: Mapped[str | None] = mapped_column(String(200))
@@ -228,6 +230,14 @@ class ExperimentRun(Base):
     failure_type: Mapped[str | None] = mapped_column(String(50))
     error: Mapped[str | None] = mapped_column(Text)
     final_output: Mapped[str | None] = mapped_column(Text)
+    # Imported runs: where they came from, and how they're paid for. "subscription" runs have
+    # no metered cost (cost_usd stays None); reported_cost_usd is the list-price figure the
+    # source tool printed, kept for information only and never added to spend.
+    source_system: Mapped[str | None] = mapped_column(String(20))
+    external_id: Mapped[str | None] = mapped_column(String(200), index=True)
+    cost_basis: Mapped[str] = mapped_column(String(20), default="metered")  # metered | subscription
+    reported_cost_usd: Mapped[float | None] = mapped_column(Float)
+    extra: Mapped[dict] = mapped_column(JSON, default=dict)
     arm: Mapped[ExperimentArm] = relationship()
     task: Mapped[BenchmarkTask] = relationship()
     traces: Mapped[list["ExecutionTrace"]] = relationship(back_populates="run", order_by="ExecutionTrace.step_index")
@@ -342,8 +352,8 @@ class PlaygroundRun(Base):
 
 
 class OptimizationRecommendation(Base):
-    """Phase 1 only stores demo recommendations. The engine that produces live
-    ones from experiment evidence is Phase 3."""
+    """A recommendation. Demo ones are seeded; live ones come from the optimization engine
+    (app/optimizer.py), built from measured experiment results."""
 
     __tablename__ = "optimization_recommendations"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -359,6 +369,13 @@ class OptimizationRecommendation(Base):
     risks: Mapped[str] = mapped_column(Text, default="")
     validation_experiment: Mapped[str] = mapped_column(Text, default="")
     data_source: Mapped[str] = mapped_column(String(10), default="demo")
+    # Phase 3 engine fields. `evidence` holds measured facts only; `predicted` holds projections.
+    strategy: Mapped[str | None] = mapped_column(String(50))
+    predicted: Mapped[dict] = mapped_column(JSON, default=dict)
+    constraints_check: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | validating | validated | rejected | dismissed
+    validation_experiment_id: Mapped[int | None] = mapped_column(ForeignKey("experiments.id"))
+    analysis_id: Mapped[str | None] = mapped_column(String(40), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -428,3 +445,30 @@ class Report(Base):
     content: Mapped[dict] = mapped_column(JSON, default=dict)
     data_source: Mapped[str] = mapped_column(String(10), default="live")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AutonomousRun(Base):
+    """An autonomous optimization loop: baseline, then one controlled change at a time, kept
+    only when the 95% CI of the target metric clears the target. `versions` holds every accepted
+    configuration so any can be rolled back to; `iterations` records every attempt."""
+
+    __tablename__ = "autonomous_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    # draft | queued | running | stopping | completed | stopped | failed
+    goal: Mapped[dict] = mapped_column(JSON, default=dict)
+    constraints: Mapped[dict] = mapped_column(JSON, default=dict)
+    search_space: Mapped[dict] = mapped_column(JSON, default=dict)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    baseline: Mapped[dict] = mapped_column(JSON, default=dict)
+    versions: Mapped[list] = mapped_column(JSON, default=list)
+    current_version: Mapped[int] = mapped_column(Integer, default=0)
+    iterations: Mapped[list] = mapped_column(JSON, default=list)
+    holdout: Mapped[dict | None] = mapped_column(JSON)
+    stop_reason: Mapped[str] = mapped_column(Text, default="")
+    stop_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    spent_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

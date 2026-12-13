@@ -158,6 +158,27 @@ def classify(run, traces: list, evaluations: list, task, spec: dict | None = Non
             observed=["Simulated run: the demo data generator assigned this failure type. There is no real trace."],
         ))
 
+    if _get(run, "data_source") == "imported":
+        ex = _get(run, "extra") or {}
+        if ex.get("source") == "LoLo":
+            obs = [f"LoLo's runner {ex.get('decision') or 'discarded'} the change: {ex.get('metric_name') or 'metric'} "
+                   f"{ex.get('metric')} against a best of {ex.get('best_so_far')}"
+                   + (f", {ex.get('tests_passed')} of {ex.get('tests_total')} checks passing" if ex.get("tests_total") else "")]
+            if error:
+                obs.append(f"LoLo's notes: {_clip(error, 300)}")
+            return _finish(Classification(
+                "failed_acceptance_criteria", "imported", "builder", 0, location="LoLo builder (experiment kept or reverted)",
+                observed=obs, probable_cause="The change did not improve the project's metric, so LoLo reverted it.",
+                corrective_action="Read the notes for why; LoLo's own loop already reverted the change."))
+        failed = next((t for t in traces if _get(t, "status") == "failed"), None)
+        obs = [f"9to5 job ended with status {ex.get('status')}: {_clip(error or 'no error message', 300)}"]
+        if failed is not None:
+            obs.append(f"{_title(_get(failed, 'agent_role'), titles)}'s task ended without completing")
+        return _finish(Classification(
+            recorded or "incomplete_task", "imported", _get(failed, "agent_role") if failed else None,
+            _get(failed, "stage_index") if failed else None,
+            location=f"{_title(_get(failed, 'agent_role'), titles)} (9to5)" if failed else "9to5 job", observed=obs))
+
     if status == "budget_exhausted" or recorded == "budget_exhaustion":
         failed = next((t for t in traces if _get(t, "status") == "failed"), None)
         return _finish(Classification(
@@ -385,7 +406,9 @@ def backfill(db, limit: int = 20000) -> int:
     # Runs recorded before skipped agents were handled counted a skip as -1 retries.
     from .models import ExecutionTrace
 
-    for run in db.execute(select(ExperimentRun).join(ExecutionTrace, ExecutionTrace.run_id == ExperimentRun.id)
-                          .where(ExecutionTrace.status == "skipped").distinct()).scalars():
+    # Distinct ids, not rows: Postgres can't compare JSON columns for DISTINCT.
+    skipped = db.execute(select(ExecutionTrace.run_id).where(ExecutionTrace.status == "skipped").distinct()).scalars().all()
+    for rid in skipped:
+        run = db.get(ExperimentRun, rid)
         run.retries = sum(max(0, (t.attempts or 0) - 1) for t in run.traces)
     return len(ids)

@@ -54,6 +54,8 @@ export interface RunMetrics {
   quality_ci: CI;
   total_cost_usd: number;
   cost_complete: boolean;
+  cost_basis?: string;
+  reported_cost_usd?: number | null;
   cost_verified: boolean;
   cost_per_attempt: number | null;
   cost_per_success: number | null;
@@ -89,6 +91,7 @@ export interface Experiment {
   hypothesis: string;
   dataset_id: number;
   dataset: string | null;
+  source_system?: string | null;
   config: Record<string, any>;
   status: string;
   status_note: string;

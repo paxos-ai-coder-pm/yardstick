@@ -55,7 +55,7 @@ def _filtered(q, source, experiment_id, status, failure_type, model, architectur
 
 @router.get("/traces")
 def traces(
-    source: str = Query("live", pattern="^(demo|live)$"),
+    source: str = Query("live", pattern="^(demo|live|imported)$"),
     experiment_id: int | None = None,
     status: str | None = None,
     failure_type: str | None = None,
@@ -89,7 +89,8 @@ def traces(
                     "quality_score": run.quality_score, "latency_ms": run.latency_ms, "cost_usd": run.cost_usd,
                     "tokens": run.input_tokens + run.output_tokens, "retries": run.retries, "steps": steps.get(run.id, 0),
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
-                    "data_source": run.data_source})
+                    "data_source": run.data_source, "source_system": run.source_system,
+                    "cost_basis": run.cost_basis})
     return {"total": total, "page": page, "page_size": page_size, "items": out}
 
 
@@ -100,7 +101,7 @@ def taxonomy():
 
 @router.get("/failures")
 def failures(
-    source: str = Query("live", pattern="^(demo|live)$"),
+    source: str = Query("live", pattern="^(demo|live|imported)$"),
     experiment_id: int | None = None,
     model: str | None = None,
     architecture: str | None = None,

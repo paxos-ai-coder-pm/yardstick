@@ -11,7 +11,7 @@ import { EstimateView } from "@/components/estimate-view";
 import { RunView } from "@/components/run-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Empty, ErrorNote, Loading, PageHeader, Panel, Pill, SimulatedBadge, Stat, StatusPill } from "@/components/ui-bits";
+import { costLabel, Empty, ErrorNote, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, SourceBadge, Stat, StatusPill } from "@/components/ui-bits";
 import { API_URL, ApiError, post, wsUrl, type ArchSpec, type Experiment, type RunMetrics } from "@/lib/api";
 import { ARCH_NAMES, ciPct, date, label, num, pct, secs, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
@@ -25,7 +25,7 @@ export function ExperimentDetail({ id }: { id: number }) {
   const isActive = !!exp.data && ACTIVE.includes(exp.data.status);
   const runs = useApi<any[]>(`/api/experiments/${id}/runs`, isActive ? 4000 : undefined);
   const cmp = useApi<any>(`/api/experiments/${id}/comparison`, isActive ? 8000 : undefined);
-  const [tab, setTab] = useState<"live" | "compare" | "runs">("live");
+  const [tab, setTab] = useState<"live" | "compare" | "runs" | "bottlenecks">("live");
   const [inspect, setInspect] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -84,6 +84,7 @@ export function ExperimentDetail({ id }: { id: number }) {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {demo && <SimulatedBadge />}
+            <SourceBadge system={e.source_system} />
             <StatusPill status={e.status} />
             {e.status === "draft" && !demo && <Button size="sm" onClick={() => act("start")} disabled={busy}><Play /> Start</Button>}
             {ACTIVE.includes(e.status) && <Button size="sm" variant="outline" onClick={() => act("pause")} disabled={busy}><Pause /> Pause</Button>}
@@ -118,7 +119,7 @@ export function ExperimentDetail({ id }: { id: number }) {
       )}
 
       <div className="mb-4 inline-flex rounded-lg border bg-card p-0.5 text-sm" role="tablist">
-        {([["live", "Live execution"], ["compare", "Comparison"], ["runs", `Runs (${runs.data?.length ?? 0})`]] as const).map(([k, l]) => (
+        {([["live", "Live execution"], ["compare", "Comparison"], ["runs", `Runs (${runs.data?.length ?? 0})`], ["bottlenecks", "Bottlenecks"]] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("rounded-md px-3 py-1", tab === k ? "bg-secondary" : "text-muted-foreground hover:text-foreground")}>{l}</button>
         ))}
       </div>
@@ -126,6 +127,7 @@ export function ExperimentDetail({ id }: { id: number }) {
       {tab === "live" && <LivePanel e={e} live={live} runs={runs.data ?? []} onInspect={setInspect} />}
       {tab === "compare" && <Comparison data={cmp.data} e={e} />}
       {tab === "runs" && <RunsTable runs={runs.data ?? []} onInspect={setInspect} />}
+      {tab === "bottlenecks" && <Bottlenecks e={e} />}
 
       {inspect !== null && <RunInspector runId={inspect} onClose={() => setInspect(null)} />}
 
@@ -328,7 +330,7 @@ function Comparison({ data, e }: { data: any; e: Experiment }) {
                   </td>
                   <td className="tabular py-2.5">{pct(a.success_rate)}<div className="text-xs text-muted-foreground">{ciPct(a.success_rate_ci) ?? "no CI"}</div>{a.vs_baseline && !a.is_baseline && a.vs_baseline.success_rate != null && <Delta v={a.vs_baseline.success_rate * 100} unit=" pts" />}</td>
                   <td className="tabular py-2.5">{a.quality == null ? "—" : (a.quality * 100).toFixed(0)}<div className="text-xs text-muted-foreground">{a.quality_ci ? `${(a.quality_ci[0] * 100).toFixed(0)}–${(a.quality_ci[1] * 100).toFixed(0)}` : ""}</div></td>
-                  <td className="tabular py-2.5">{a.cost_complete ? usd(a.cost_per_success) : "Unpriced"}{a.cost_per_success_ci && <div className="text-xs text-muted-foreground">{usd(a.cost_per_success_ci[0])}–{usd(a.cost_per_success_ci[1])}</div>}{a.vs_baseline && !a.is_baseline && a.vs_baseline.cost_per_success_pct != null && <Delta v={a.vs_baseline.cost_per_success_pct} unit="%" invert />}</td>
+                  <td className="tabular py-2.5">{a.cost_complete ? usd(a.cost_per_success) : a.cost_basis === "subscription" ? "Subscription" : "Unpriced"}{a.cost_per_success_ci && <div className="text-xs text-muted-foreground">{usd(a.cost_per_success_ci[0])}–{usd(a.cost_per_success_ci[1])}</div>}{a.vs_baseline && !a.is_baseline && a.vs_baseline.cost_per_success_pct != null && <Delta v={a.vs_baseline.cost_per_success_pct} unit="%" invert />}</td>
                   <td className="tabular py-2.5">{secs(a.latency_p50_ms)} / {secs(a.latency_p95_ms)}{a.latency_p50_ci && <div className="text-xs text-muted-foreground">P50 {secs(a.latency_p50_ci[0])}–{secs(a.latency_p50_ci[1])}</div>}{a.vs_baseline && !a.is_baseline && a.vs_baseline.latency_p50_pct != null && <Delta v={a.vs_baseline.latency_p50_pct} unit="%" invert />}</td>
                   <td className="tabular py-2.5">{num(a.input_tokens + a.output_tokens)}</td>
                   <td className="tabular py-2.5">{pct(a.failure_rate, 0)}<div className="text-xs text-muted-foreground">{Object.entries(a.failures).map(([k, v]) => `${label(k)} ${v}`).join(", ")}</div></td>
@@ -396,6 +398,59 @@ function TestsPanel({ arms }: { arms: any[] }) {
   );
 }
 
+function Bottlenecks({ e }: { e: Experiment }) {
+  const [arm, setArm] = useState<string>("");
+  const { data } = useApi<any>(`/api/experiments/${e.id}/bottlenecks${arm ? `?arm_id=${arm}` : ""}`);
+  const t = useChartTheme();
+  if (!data) return <Loading />;
+  if (!data.runs) return <Empty title="No graded runs yet">Bottlenecks appear once runs finish.</Empty>;
+  const b = t ? base(t) : null;
+  const agents = [...data.agents].reverse();
+  const opt = t && b && agents.length ? {
+    ...b, legend: { ...b.legendStyle, top: 0 }, grid: { ...b.grid, top: 30 },
+    tooltip: { ...b.tooltip, trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v: number) => `${Math.round(v * 100)}%` },
+    xAxis: { ...b.xAxis, type: "value", max: 1, axisLabel: { ...b.xAxis.axisLabel, formatter: (v: number) => `${Math.round(v * 100)}%` } },
+    yAxis: { ...b.yAxis, type: "category", data: agents.map((a: any) => label(a.agent)) },
+    series: [
+      { name: "Share of cost", type: "bar", barMaxWidth: 12, data: agents.map((a: any) => a.cost_share) },
+      { name: "Share of time", type: "bar", barMaxWidth: 12, data: agents.map((a: any) => a.latency_share) },
+      { name: "Failure rate", type: "bar", barMaxWidth: 12, data: agents.map((a: any) => a.failure_rate), itemStyle: { color: t.danger } },
+    ],
+  } : null;
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <NativeSelect aria-label="Configuration" className="w-80" value={arm} onChange={(ev) => setArm(ev.target.value)}>
+          <option value="">All configurations</option>
+          {e.arms.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+        </NativeSelect>
+        <span className="text-xs text-muted-foreground">{data.runs} graded runs</span>
+      </div>
+      <Panel title="Findings" subtitle="Where cost, time and failures concentrate, measured from each agent's steps.">
+        <ul className="list-disc space-y-1 pl-5 text-sm">{data.findings.map((f: string) => <li key={f}>{f}</li>)}</ul>
+        <p className="mt-3 text-xs text-muted-foreground">To act on these, run the <Link href="/optimization" className="text-primary hover:underline">optimization engine</Link> or an <Link href="/autonomous" className="text-primary hover:underline">autonomous run</Link>.</p>
+      </Panel>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="By agent">{opt ? <Chart ariaLabel="Share of cost, time and failures by agent" option={opt} height={Math.max(180, agents.length * 44 + 40)} /> : <p className="text-sm text-muted-foreground">One agent only.</p>}</Panel>
+        <Panel title="By stage" subtitle="Total step time per stage across runs.">
+          <ul className="space-y-1.5 text-sm">
+            {data.stages.map((s: any) => {
+              const total = data.stages.reduce((x: number, y: any) => x + y.latency_ms, 0) || 1;
+              return (
+                <li key={s.stage} className="grid grid-cols-[70px_minmax(0,1fr)_70px] items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Stage {s.stage}</span>
+                  <span className="h-3 rounded bg-secondary/50"><span className="block h-3 rounded bg-primary/60" style={{ width: `${(s.latency_ms / total) * 100}%` }} /></span>
+                  <span className="tabular text-right text-xs">{secs(s.latency_ms)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
 function Delta({ v, unit, invert = false }: { v: number; unit: string; invert?: boolean }) {
   const good = invert ? v < 0 : v > 0;
   return <div className={cn("text-xs", Math.abs(v) < 0.05 ? "text-muted-foreground" : good ? "text-success" : "text-destructive")}>{v > 0 ? "+" : ""}{v.toFixed(1)}{unit} vs baseline</div>;
@@ -423,7 +478,7 @@ function RunsTable({ runs, onInspect }: { runs: any[]; onInspect: (id: number) =
                 <td className="tabular py-2">{r.quality_score == null ? "—" : (r.quality_score * 100).toFixed(0)}</td>
                 <td className="tabular py-2">{secs(r.latency_ms)}</td>
                 <td className="tabular py-2">{num(r.input_tokens + r.output_tokens)}</td>
-                <td className="tabular py-2">{r.cost_usd == null ? (r.status === "pending" ? "—" : "Unpriced") : usd(r.cost_usd)}</td>
+                <td className="tabular py-2">{r.cost_usd == null ? (r.status === "pending" ? "—" : costLabel(null, r.cost_basis)) : usd(r.cost_usd)}</td>
                 <td className="py-2 text-right">{!["pending"].includes(r.status) && <Button size="xs" variant="ghost" onClick={() => onInspect(r.id)}>Inspect</Button>}</td>
               </tr>
             ))}

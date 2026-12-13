@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 
-type Source = "demo" | "live";
+type Source = "demo" | "live" | "imported";
 type Theme = "dark" | "light";
 
 interface AppState {
@@ -25,7 +25,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const s = localStorage.getItem("ys.source") as Source | null;
     const t = localStorage.getItem("ys.theme") as Theme | null;
-    if (s === "demo" || s === "live") setSourceState(s);
+    if (s === "demo" || s === "live" || s === "imported") setSourceState(s);
     if (t === "dark" || t === "light") setTheme(t);
     setCollapsedState(localStorage.getItem("ys.collapsed") === "1");
   }, []);

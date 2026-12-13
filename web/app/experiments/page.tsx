@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useAppState } from "@/components/app-state";
-import { Empty, ErrorNote, Loading, PageHeader, Panel, SimulatedBadge, StatusPill } from "@/components/ui-bits";
+import { Empty, ErrorNote, Loading, PageHeader, Panel, SimulatedBadge, SourceBadge, StatusPill } from "@/components/ui-bits";
 import type { Experiment } from "@/lib/api";
 import { ARCH_NAMES, date, num } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
@@ -44,7 +44,7 @@ export default function ExperimentsPage() {
                   <tr key={e.id} className="hover:bg-secondary/40">
                     <td className="py-2.5 pr-3">
                       <Link href={`/experiments/${e.id}`} className="font-medium hover:text-primary">{e.name}</Link>
-                      {e.data_source === "demo" && <SimulatedBadge className="ml-2" />}
+                      {e.data_source === "demo" && <SimulatedBadge className="ml-2" />}<SourceBadge system={e.source_system} className="ml-2" />
                       {e.hypothesis && <div className="max-w-lg truncate text-xs text-muted-foreground">{e.hypothesis}</div>}
                     </td>
                     <td className="py-2.5 text-xs text-muted-foreground">{e.arms.map((a) => `${ARCH_NAMES[a.architecture] ?? a.architecture} · ${a.model_id}`).join(", ")}</td>

@@ -20,10 +20,18 @@ services:
       # LM Studio runs on the host machine.
       LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL_DOCKER:-http://host.docker.internal:1234/v1}
       CORS_ORIGINS: http://localhost:3000
+      # The importers read these read-only mounts (see volumes below).
+      LOLO_PATH: /imports/lolo
+      NINETOFIVE_PATH: /imports/9to5
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["8000:8000"]
     # The code sandbox starts throwaway containers through the host's Docker.
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # LoLo and 9to5, mounted read-only so the importers can't change them. Override the paths
+      # with LOLO_DIR and NINETOFIVE_DIR if the projects live elsewhere.
+      - ${LOLO_DIR:-../loop_agent}:/imports/lolo:ro
+      - ${NINETOFIVE_DIR:-../vikrants-dev-studio}:/imports/9to5:ro
     depends_on:
       postgres: {condition: service_healthy}
 

@@ -33,7 +33,7 @@ def assumptions():
 
 
 @router.get("/finance/experiments")
-def experiments_with_results(source: str = Query("live", pattern="^(demo|live)$"), db: Session = Depends(get_db)):
+def experiments_with_results(source: str = Query("live", pattern="^(demo|live|imported)$"), db: Session = Depends(get_db)):
     """Experiments that have graded runs, with their arms, for the calculator's pickers."""
     out = []
     for e in db.execute(select(Experiment).where(Experiment.data_source == source, Experiment.archived.is_(False))
@@ -207,7 +207,7 @@ def export_report(rid: int, format: str = Query("pdf", pattern="^(pdf|xlsx|csv|j
 
 
 @router.get("/summary")
-def summary(experiment_id: int | None = None, source: str = Query("live", pattern="^(demo|live)$"),
+def summary(experiment_id: int | None = None, source: str = Query("live", pattern="^(demo|live|imported)$"),
             db: Session = Depends(get_db)):
     """The executive summary of one experiment (default: the most recent with graded runs)."""
     if experiment_id is None:

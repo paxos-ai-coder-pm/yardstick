@@ -37,8 +37,9 @@ def task_dict(t: BenchmarkTask, full: bool = False) -> dict:
 
 @router.get("/datasets")
 def datasets(db: Session = Depends(get_db)):
+    # Imported work items (LoLo, 9to5) are not benchmarks and can't be run.
     rows = db.execute(select(Dataset, func.count(BenchmarkTask.id)).outerjoin(BenchmarkTask)
-                      .group_by(Dataset.id).order_by(Dataset.id)).all()
+                      .where(Dataset.source != "import").group_by(Dataset.id).order_by(Dataset.id)).all()
     out = []
     for d, n in rows:
         det = db.execute(select(func.count()).where(BenchmarkTask.dataset_id == d.id,
@@ -154,7 +155,9 @@ def config_dict(c: AgentConfiguration) -> dict:
 
 @router.get("/agent-configs")
 def agent_configs(db: Session = Depends(get_db)):
-    return [config_dict(c) for c in db.execute(select(AgentConfiguration).order_by(
+    # Imported tools' rosters (LoLo, 9to5) describe imported runs; Yardstick can't run them.
+    return [config_dict(c) for c in db.execute(select(AgentConfiguration).where(
+        AgentConfiguration.architecture.not_in(("lolo", "9to5", "routed_import"))).order_by(
         AgentConfiguration.builtin.desc(), AgentConfiguration.name, AgentConfiguration.version)).scalars()]
 
 

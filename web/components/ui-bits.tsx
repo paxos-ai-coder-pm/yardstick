@@ -62,6 +62,26 @@ export function SimulatedBadge({ className }: { className?: string }) {
   );
 }
 
+export function SourceBadge({ system, className }: { system?: string | null; className?: string }) {
+  if (!system) return null;
+  const name = system === "lolo" ? "LoLo" : system === "9to5" ? "9to5" : system;
+  return (
+    <span
+      className={cn("inline-flex items-center gap-1 rounded-md border border-info/30 bg-info/10 px-1.5 py-0.5 text-[11px] font-medium text-info", className)}
+      title={`Imported read-only from ${name}. Runs on a Claude subscription, so its cost isn't metered.`}
+    >
+      Imported · {name}
+    </span>
+  );
+}
+
+/** A run or metric's cost: a dollar figure, "Subscription" for imported runs, or "Unpriced" when no price is set. */
+export function costLabel(cost: number | null | undefined, basis?: string | null, fmt: (v: number) => string = (v) => "$" + v.toFixed(4)) {
+  if (basis === "subscription") return "Subscription";
+  if (cost == null) return "Unpriced";
+  return fmt(cost);
+}
+
 export function Pill({ tone = "muted", children, title }: { tone?: "muted" | "success" | "warning" | "danger" | "info" | "primary"; children: React.ReactNode; title?: string }) {
   const tones = {
     muted: "bg-secondary text-muted-foreground",

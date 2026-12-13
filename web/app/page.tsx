@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
 import { useAppState } from "@/components/app-state";
 import { base, Chart, useChartTheme, type ChartTheme } from "@/components/chart";
-import { Empty, ErrorNote, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, StatusPill, inputCls } from "@/components/ui-bits";
+import { Empty, ErrorNote, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, SourceBadge, StatusPill, inputCls } from "@/components/ui-bits";
 import { ARCH_NAMES, ciPct, date, label, num, pct, secs, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 import type { CI } from "@/lib/api";
@@ -43,6 +43,15 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {source === "imported" && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-info/25 bg-info/8 px-3 py-2 text-sm">
+          <SourceBadge system="lolo" /><SourceBadge system="9to5" />
+          <span className="text-muted-foreground">
+            Runs imported read-only from LoLo and 9to5. They run on a Claude subscription, so cost is <b className="text-foreground">not metered</b>. Import or refresh them in <Link href="/integrations" className="text-primary hover:underline">Integrations</Link>.
+          </span>
+        </div>
+      )}
+
       <div className="mb-5 flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3">
         <FilterDate label="From" value={filters.date_from} onChange={set("date_from")} />
         <FilterDate label="To" value={filters.date_to} onChange={set("date_to")} />
@@ -63,7 +72,11 @@ export default function DashboardPage() {
       <ErrorNote error={error} />
       {loading && !data && <Loading label="Loading the dashboard" />}
       {data && data.kpis.attempted === 0 ? (
-        source === "live" ? (
+        source === "imported" && !active ? (
+          <Empty title="Nothing imported yet" action={<Link href="/integrations" className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-3 text-sm text-primary-foreground">Import LoLo and 9to5 runs <ArrowRight className="size-3.5" /></Link>}>
+            Bring in LoLo&apos;s experiments and 9to5&apos;s jobs to see them here, labeled by source.
+          </Empty>
+        ) : source === "live" ? (
           <Empty
             title={active ? "No live runs match these filters" : "No live experiments yet"}
             action={!active && <Link href="/experiments/new" className="inline-flex h-8 items-center gap-1 rounded-md bg-primary px-3 text-sm text-primary-foreground">Build your first experiment <ArrowRight className="size-3.5" /></Link>}
@@ -122,14 +135,16 @@ function ciText(ci: CI) {
 function DashboardBody({ d, t, source }: { d: Dash; t: ChartTheme; source: string }) {
   const k = d.kpis;
   const sim = source === "demo";
-  const costNote = !k.cost_complete ? "Some runs have no price" : sim ? "Simulated prices" : k.cost_verified ? "From verified prices" : "Includes unverified prices";
+  const sub = k.cost_basis === "subscription";
+  const costNote = sub ? (k.reported_cost_usd ? `Not metered. The tools printed ${usd(k.reported_cost_usd, 2)} at list price, not billed.` : "Not metered")
+    : !k.cost_complete ? "Some runs have no price" : sim ? "Simulated prices" : k.cost_verified ? "From verified prices" : "Includes unverified prices";
   return (
     <div className="space-y-4">
       {/* Row 1: primary KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi title="Total AI expenditure" value={usd(k.total_cost_usd, 2)} sub={costNote} hint="Sum of API costs across the runs shown." accent={t.series[0]} />
+        <Kpi title="Total AI expenditure" value={sub ? "Subscription" : usd(k.total_cost_usd, 2)} sub={costNote} hint="Sum of API costs across the runs shown." accent={t.series[0]} />
         <Kpi title="Task success rate" value={pct(k.success_rate)} sub={ciText(k.success_rate_ci)} hint="Successful tasks / attempted tasks. Excludes runs graded by a low-confidence judge." accent={t.success} />
-        <Kpi title="Cost per successful task" value={usd(k.cost_per_success)} sub={`${num(k.successes)} successes from ${num(k.attempted)} attempts`} hint="Total cost / successful tasks." accent={t.series[1]} />
+        <Kpi title="Cost per successful task" value={sub ? "Not metered" : usd(k.cost_per_success)} sub={`${num(k.successes)} successes from ${num(k.attempted)} attempts`} hint="Total cost / successful tasks." accent={t.series[1]} />
         <Kpi
           title="Potential cost savings"
           value={k.estimated_savings?.pct != null ? pct(k.estimated_savings.pct / 100, 0) : "—"}

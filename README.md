@@ -10,7 +10,7 @@ It answers five questions:
 4. Where, when and why do agents fail?
 5. Can spend go down without losing quality?
 
-Phases 1 and 2 of 4 are done. See [Status](#status) for what works today.
+Phases 1 to 3 of 4 are done. See [Status](#status) for what works today.
 
 ## What's in Phase 1
 
@@ -31,6 +31,14 @@ Phases 1 and 2 of 4 are done. See [Status](#status) for what works today.
 - **ROI calculator and financial simulator.** Measured unit costs and editable assumptions give operating cost, savings, ROI, payback, break-even volume and TCO, compared with another configuration or with the manual process. It includes conservative, base and optimistic scenarios, four volume levels, a Monte Carlo simulation and a sensitivity analysis. Every figure is labeled measured, estimated or projected.
 - **Custom agent workflows.** A drag-and-drop editor in Agent Studio for agents and their connections. Parallel and sequential stages follow from the graph. Agents can be conditional and have their own prompt, model, retry limit and budget. Each save is a new version.
 - **Executive reports.** Thirteen sections built from stored results by fixed templates, exported as PDF, Excel, CSV and JSON, plus an Executive Summary page.
+
+## What Phase 3 added
+
+- **Optimization engine.** Set business constraints (minimum quality and success, maximum cost per success, P95 latency and execution time, a monthly spend limit, preferred providers, local-only) and an objective. Every measured configuration is checked against each constraint using confidence intervals, and the engine draws the Pareto frontier. It writes recommendations with the current and recommended configuration, measured evidence, expected cost, quality and latency impact, sample size, uncertainty, risks and a validation experiment. Projections are kept apart from evidence. If nothing meets the constraints, it says which constraints are limiting.
+- **Dynamic model routing.** A routed configuration sends each task to a configuration by difficulty. It runs and estimates like any other configuration, so a routing recommendation can be validated.
+- **Autonomous experiments.** Give a goal, constraints, a baseline and what to try. The loop measures the baseline and finds bottlenecks. It then changes one thing at a time and keeps a change only when the 95% CI clears the target. It stops on the goal, a hard spend limit, an iteration or time cap, no improvement, or your Stop. Finally it validates on holdout tasks and rolls back automatically if the result doesn't hold. Every accepted configuration is a version you can roll back to.
+- **Bottlenecks.** Per-agent shares of cost and time, the slowest stage and failure hotspots for any experiment.
+- **LoLo and 9to5 importers.** Read-only, from Integrations. Imported runs appear under the **Imported** data source with LoLo or 9to5 badges. Their cost shows as "subscription (not metered)", never $0.
 
 ## Providers
 
@@ -55,6 +63,8 @@ docker compose up --build
 Open http://localhost:3000. The API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
 
 With no keys at all, the dashboard runs on demo data and live experiments need LM Studio.
+
+Docker mounts `../loop_agent` and `../vikrants-dev-studio` read-only for the importers. Set `LOLO_DIR` or `NINETOFIVE_DIR` if they live elsewhere.
 
 ## Run it for development
 
@@ -83,10 +93,11 @@ You need Python 3.12 (`uv python install 3.12`), Node 20 or newer, and Docker fo
 ## Tests
 
 ```bash
-cd api && uv run pytest              # 83 tests; the sandbox tests skip if Docker isn't running
+cd api && uv run pytest              # 90 tests; the sandbox tests skip if Docker isn't running
 cd web && npx playwright test e2e/demo.spec.ts   # needs the API and web app running
 cd web && npx playwright test e2e/workflow.spec.ts   # runs a real experiment on the default provider
 cd web && npx playwright test e2e/phase2.spec.ts     # needs a finished live experiment; see PROGRESS.md
+cd web && npx playwright test e2e/phase3.spec.ts     # imports, steps 10-15 and an autonomous run (paid, capped)
 ```
 
 ## How it fits together
@@ -112,7 +123,7 @@ There is no Celery or Redis. Background work lives in a `jobs` table, and runs i
 |---|---|---|
 | 1 | Functional MVP | Done. See `PROGRESS.md` for the exit check. |
 | 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Done. See `PROGRESS.md` for the exit check. |
-| 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Not started |
+| 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Done. See `PROGRESS.md` for the exit check. |
 | 4 | CI, full test suite, hardening, docs | Not started |
 
 Navigation items for later phases open a page that says what's coming, rather than a dead link.

@@ -161,3 +161,71 @@ def paired_tests(baseline_runs: list[dict], candidate_runs: list[dict]) -> dict:
         "verdict": _verdict(p, s_tasks),
     }
     return {"quality": quality, "success": success, "alpha": ALPHA, "min_tasks": MIN_PAIRED_TASKS}
+
+
+# ---------------------------------------------------------------- relative improvement on shared tasks
+
+LOWER_IS_BETTER = {"cost_per_success": True, "cost_per_attempt": True, "latency_p95": True, "latency_p50": True,
+                   "success_rate": False, "quality": False}
+
+
+def metric_value(runs: list[dict], metric: str) -> float | None:
+    """A headline metric over a list of run dicts (attempted runs only)."""
+    att = [r for r in runs if r["status"] in ("succeeded", "failed")]
+    if not att:
+        return None
+    if metric == "success_rate":
+        return float(np.mean([1.0 if r["success"] else 0.0 for r in att]))
+    if metric == "quality":
+        q = [r["quality_score"] for r in att if r["quality_score"] is not None]
+        return float(np.mean(q)) if q else None
+    if metric in ("latency_p95", "latency_p50"):
+        lat = [r["latency_ms"] for r in att if r["latency_ms"] is not None]
+        return float(np.percentile(lat, 95 if metric == "latency_p95" else 50)) if lat else None
+    costs = [r["cost_usd"] for r in att]
+    if any(c is None for c in costs):
+        return None
+    if metric == "cost_per_attempt":
+        return float(sum(costs)) / len(att)
+    wins = sum(1 for r in att if r["success"])
+    return float(sum(costs)) / wins if wins else None
+
+
+def paired_improvement(base_runs: list[dict], cand_runs: list[dict], metric: str, n: int = BOOTSTRAP_RESAMPLES,
+                       seed: int = 0) -> dict:
+    """Relative improvement of the candidate over the baseline on the tasks both ran, in percent
+    (positive = better, whichever direction the metric runs), with a 95% bootstrap CI from
+    resampling shared tasks together. Runs are the dicts analytics.load_runs returns."""
+    lower = LOWER_IS_BETTER[metric]
+    bt, ct = {}, {}
+    for r in base_runs:
+        bt.setdefault(r["task_id"], []).append(r)
+    for r in cand_runs:
+        ct.setdefault(r["task_id"], []).append(r)
+    shared = sorted(set(bt) & set(ct))
+
+    def imp(task_ids):
+        b = metric_value([r for t in task_ids for r in bt[t]], metric)
+        c = metric_value([r for t in task_ids for r in ct[t]], metric)
+        if b is None or c is None or b == 0:
+            return None
+        return ((b - c) / b if lower else (c - b) / b) * 100
+
+    point = imp(shared) if shared else None
+    ci = None
+    if len(shared) >= 2 and point is not None:
+        rng = np.random.default_rng(seed)
+        draws = []
+        for _ in range(n):
+            v = imp([shared[i] for i in rng.integers(0, len(shared), len(shared))])
+            if v is not None:
+                draws.append(v)
+        if len(draws) >= n / 2:
+            lo, hi = np.percentile(draws, [2.5, 97.5])
+            ci = (float(lo), float(hi))
+    return {"metric": metric, "improvement_pct": point, "ci": ci, "tasks": len(shared),
+            "insufficient_sample": len(shared) < MIN_PAIRED_TASKS,
+            "baseline": metric_value([r for t in shared for r in bt[t]], metric) if shared else None,
+            "candidate": metric_value([r for t in shared for r in ct[t]], metric) if shared else None,
+            "method": f"Relative change on {len(shared)} shared tasks with a 95% bootstrap confidence interval "
+                      f"({n:,} resamples of tasks, percentile method). Positive means better."}

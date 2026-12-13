@@ -15,7 +15,14 @@ from .executor import execute_experiment
 
 log = logging.getLogger("yardstick.worker")
 
-HANDLERS = {"run_experiment": lambda payload: execute_experiment(payload["experiment_id"])}
+def _autonomous(payload):
+    from ..autonomous import execute
+
+    return execute(payload["run_id"])
+
+
+HANDLERS = {"run_experiment": lambda payload: execute_experiment(payload["experiment_id"]),
+            "autonomous_run": _autonomous}
 
 
 def recover() -> int:
@@ -23,6 +30,9 @@ def recover() -> int:
     with session_scope() as db:
         n = db.execute(update(Job).where(Job.status == "running").values(status="queued")).rowcount
         db.execute(update(Experiment).where(Experiment.status == "running").values(status="queued"))
+        from ..models import AutonomousRun
+
+        db.execute(update(AutonomousRun).where(AutonomousRun.status == "running").values(status="queued"))
     return n or 0
 
 
@@ -52,6 +62,13 @@ async def run_one(job: Job) -> None:
     except Exception as e:  # noqa: BLE001
         log.exception("job %s failed", job.id)
         status, error = "failed", f"{type(e).__name__}: {e}"[:2000]
+        if job.kind == "autonomous_run":
+            from ..models import AutonomousRun
+
+            with session_scope() as db:
+                r = db.get(AutonomousRun, job.payload["run_id"])
+                if r and r.status in ("queued", "running"):
+                    r.status, r.stop_reason = "failed", error
         if job.kind == "run_experiment":
             with session_scope() as db:
                 exp = db.get(Experiment, job.payload["experiment_id"])

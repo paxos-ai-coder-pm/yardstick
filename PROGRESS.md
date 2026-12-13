@@ -1,6 +1,25 @@
 # Yardstick progress
 
-Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 2 complete (2026-12-13).** Next: Phase 3, optimization and integration (start from `kickoff-phase-3.txt`).
+Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 3 complete (2026-12-13).** Next: Phase 4, polish and proof (start from `kickoff-phase-4.txt`).
+
+## Phase 3 plan
+
+Exit criteria (spec): all 15 steps of the success workflow pass in the running app; imported LoLo and 9to5 runs appear in the dashboards with their source labels; automated tests pass. From the kickoff: the importers are read-only, 9to5 costs are "subscription (not metered)" and never $0, and the optimizer accepts a change only when the 95% confidence interval clears the target.
+
+Start check: Phase 2 backend tests pass (83).
+
+Source formats, read before writing the importers (nothing in either folder is changed):
+- **LoLo** (`loop_agent/projects/<name>/`): `experiments.jsonl` has one line per experiment (id, timestamp, hypothesis, files_changed, metric, best_so_far, decision kept/discarded, duration_seconds of the evaluation, tests_passed/total, commit, notes). `metric.json` names the metric and its direction. `runner_state.json` lists every Claude Code session (label exp_NNN, seconds, exit code, reported list-price cost, turns); several sessions with one label are retries. `sessions/<label>.jsonl` is the stream-json log, whose `result` line has token usage and the model.
+- **9to5** (`vikrants-dev-studio/.claude/team/`): `history.json` lists finished jobs (id, project, task, status finished/failed, start and end, attempts, active and build time, task count, summary, error). `runs/<id>.jsonl` is the stream-json log. The `subagent_type` on assistant messages and task notifications gives per-agent tokens, models, timing and outcome (architect, dev-1, dev-2, tester-*, reviewer, plus the lead). The `result` lines report cumulative usage and a list-price cost. Both projects run on the user's Claude subscription.
+
+1. **Importers.** Read-only parsers for both formats. Each LoLo project and the 9to5 job history become an experiment with `data_source = "imported"` and a source label (LoLo or 9to5). Each LoLo experiment and each 9to5 job becomes a run with per-agent traces. Cost is never a number: `cost_basis = "subscription"`, shown as "subscription (not metered)". The list-price figure Claude Code reports is kept separately as information only. Re-importing is idempotent. A test proves the importers never write to the source folders. Docker mounts both folders read-only.
+2. **Imported data in the dashboards.** The data-source toggle gains "Imported"; dashboards, traces and failure analysis show imported runs with LoLo or 9to5 badges, never mixed with live or demo data.
+3. **Optimization engine.** Business constraints (minimum quality and success, maximum cost per success, P95 latency and execution time, monthly spend at a volume, preferred providers, local-only) and objectives. Every measured configuration is checked against every constraint, using confidence intervals as well as point estimates. Also: the Pareto frontier, constrained selection, and evidence-based recommendations with all ten required fields. Strategies only fire with measured evidence: cheaper model, fewer agents, routing by task difficulty, retry policy, token limits, and conditional human review. When nothing satisfies the constraints, the limiting factors are explained. Evidence and predictions are kept separate.
+4. **Dynamic model routing.** A routed configuration sends each task to a configuration by difficulty or category. The executor and the estimate support it, so a routing recommendation can be validated in a normal experiment.
+5. **Autonomous optimization loop.** Baseline, bottleneck analysis, hypothesis, a versioned modification, a controlled experiment on the same tasks, and evaluation against the current accepted configuration. A change is accepted only if the 95% CI of the target metric's change clears the target and no mandatory constraint is broken. Stopping conditions: objective reached, spend cap, iteration cap, time cap, no improvement, or a manual stop. Then holdout validation of the final configuration, with automatic rollback if it fails there, plus manual rollback to any accepted version. It runs as a background job with a hard spend limit.
+6. **Bottlenecks.** Per-agent cost and latency share, the slowest stage, and failure hotspots for an experiment.
+7. **Pages.** Optimization Engine, Autonomous Experiments and Integrations replace their placeholders. The report's recommendations section uses the engine.
+8. **Exit check.** Import the real LoLo and 9to5 data. Run all 15 workflow steps in the browser on live DeepSeek data, including an autonomous run with holdout validation, and ask first if anything is estimated above $0.50.
 
 ## Phase 2 plan
 
@@ -25,6 +44,39 @@ Start check: Phase 1 backend tests pass (59).
 - LM Studio server on port 1234 with gemma-3-4b, gemma-4-e4b, gpt-oss-20b and the nomic embedding model.
 - No `ANTHROPIC_API_KEY`. DeepSeek became the live default at the user's request; `DEEPSEEK_API_KEY` is set in `.env`.
 - Memory is the main constraint. With LM Studio holding a model, Docker and a separate Supabase stack running, Claude Code's memory guard killed the dev servers once. The production web build (`node .next/standalone/server.js`) uses far less memory than `next dev`.
+
+## Phase 3 exit check (2026-12-13)
+
+Exit criteria: all 15 steps of the success workflow pass in the running app; imported LoLo and 9to5 runs appear in the dashboards with their source labels; automated tests pass.
+
+| Criterion | How it was checked | Result |
+|---|---|---|
+| Steps 1-9 (launch to compare) | `e2e/workflow.spec.ts` in the browser, live on DeepSeek | Pass |
+| Step 10, investigate failed executions | `e2e/phase3.spec.ts` and `phase2.spec.ts`: open a failed live run from Failure Analysis, with its classification and trace | Pass |
+| Step 11, identify bottlenecks | `e2e/phase3.spec.ts`: the experiment's new Bottlenecks tab shows per-agent cost and time shares and findings | Pass |
+| Step 12, evidence-based recommendations | `e2e/phase3.spec.ts`: the Optimization page, with "Checked solver" as the current configuration, recommends "Use fewer agents" with all ten required fields, measured evidence and a separate prediction | Pass |
+| Step 13, validate an optimized configuration | `e2e/phase3.spec.ts`: "Validate on holdout" creates a draft experiment, which is started and finished in the browser; the recommendation then shows "validated" (cheaper on holdout, no significant loss of success). The autonomous run also validated on holdout (below). | Pass |
+| Step 14, calculate savings | `e2e/phase3.spec.ts`: the ROI calculator on the validation experiment shows monthly and annual savings | Pass |
+| Step 15, export an executive report | `e2e/phase3.spec.ts`: a report for the validation experiment, whose recommendations section now comes from the engine, downloads as PDF; `phase2.spec.ts` covers all four formats | Pass |
+| Imported LoLo and 9to5 runs with source labels | `e2e/phase3.spec.ts`: import from the Integrations page; the dashboard's Imported view, the trace list (LoLo and 9to5 badges), and a 9to5 job's per-agent steps. Live and demo views don't show them. Folder fingerprints (path, size, mtime and SHA-256 of every file) were identical before and after every import. In Docker, the mounts reject writes. | Pass |
+| Automated tests | `uv run pytest`: 90 passed. Browser: 11 tests across `workflow`, `demo`, `phase2` and `phase3` specs, all passing; `demo` and the import test also passed against a clean Docker stack. Typecheck and production build pass; lint has 0 errors. | Pass |
+
+Also run: `docker compose up --build` on fresh volumes (a separate `yardstick-clean` project). Migrations, seeding, the failure backfill, both importers through the read-only mounts, the DeepSeek key and the web app all worked. The stack was then removed and the original Postgres restarted.
+
+### What the live runs showed
+
+- **Imports:** LoLo had 2 projects with 12 experiments (all kept) and 9to5 had 2 jobs (one finished, one stopped early in BUILD). They hold 14 runs and about 43.7 million tokens. Claude Code reported a list-price equivalent of $33.56, shown for information and never counted as spend.
+- **Recommendation validated:** "Use fewer agents" (Checked solver to Single Agent). The engine's evidence was 23 shared dev tasks. The holdout validation on 7 tasks found it cheaper per success, with no significant loss of success; 7 tasks is flagged as indicative only.
+- **Autonomous run #1:** baseline Checked solver on `deepseek-flash`, with a goal of cutting cost per success by 30% while keeping success at 90% or above and P95 latency at or under 60 s. Iteration 1 (switch to Single Agent) measured a 64.4% cut (95% CI 50.3% to 75.3%) on 23 dev tasks, cleared the target and was accepted. The objective was reached at 58.5% against the baseline (CI 44.3% to 70.2%). On the 7 holdout tasks the single agent solved 6 of 7 (85.7%), below the 90% floor, so the loop rolled back to the baseline automatically. It spent $0.145 against its $0.45 hard limit.
+- **Spend:** Phase 3 DeepSeek spend was about $0.18: two validation experiments at about $0.02 each, the autonomous run at $0.145 and a regression run of steps 1-9. Month to date is $0.34 of the $20 cap. Each paid run was estimated below $0.50 before it ran. The autonomous run's worst-case estimate was higher, but its hard limit was $0.45.
+
+### Bugs found and fixed during the check
+
+- **The 9to5 per-agent token counts were inflated.** Claude Code streams one message as several events that repeat its usage. Messages are now counted once by ID, and per-agent input now matches the job total. The stream reports no final per-agent output counts, so agents show 0 output with a note, and only the run total is exact.
+- **Postgres rejected `SELECT DISTINCT` over a JSON column** in the startup retries fix, which the SQLite tests can't catch. The fix now selects distinct IDs.
+- **The importer path defaults crashed the API in Docker** (`/app/app` has no grandparent folder). The defaults are now safe, and Docker sets the paths to the read-only mounts.
+- **Recommendation status was read before validation updated it**, so a validated recommendation briefly showed "validating".
+- **SQLite returns timezone-naive datetimes**, which broke date comparisons in the importers under the tests.
 
 ## Phase 2 exit check (2026-12-13)
 
@@ -99,7 +151,9 @@ One task is far too few to conclude anything (the UI flags it as an insufficient
 
 ## Pending
 
-Nothing for Phase 2. Phase 3 starts from `kickoff-phase-3.txt`.
+Nothing for Phase 3. Phase 4 starts from `kickoff-phase-4.txt`.
+
+Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yardstick. Importing is read-only and on demand.
 
 ## Architectural decisions
 
@@ -121,6 +175,13 @@ Nothing for Phase 2. Phase 3 starts from `kickoff-phase-3.txt`.
 - Phase 2: reports are assembled by fixed templates from stored numbers, with no language model. The assembled content is stored, so every export matches the preview.
 - Phase 2: replay creates a new one-task draft experiment, so it goes through the normal estimate, caps and confirmation.
 
+- Phase 3: imported runs reuse the experiment and run tables with `data_source = "imported"` and a `source_system`. Dashboards, traces and failure analysis therefore work on them unchanged, and the data-source switch keeps them apart from live and demo data. Each LoLo project and the 9to5 job history becomes an experiment; each LoLo experiment and each 9to5 job becomes a run. Imported work items live in their own datasets and agent rosters, which the experiment builder hides.
+- Phase 3: a LoLo experiment counts as a success when LoLo kept it. Its quality is the metric when the metric is a percentage where higher is better. A 9to5 job succeeds when it finished.
+- Phase 3: constraints are checked against 95% confidence intervals. "Meets" means the interval clears the limit, "likely" that only the point estimate does. Both count as feasible, and the difference is shown.
+- Phase 3: the autonomous loop accepts a change only when the 95% bootstrap CI of the target metric's relative improvement (paired over shared tasks) lies entirely above the per-change target. By default that target is the goal itself. It also needs at least 10 shared tasks and every constraint holding on the point estimate. Holdout validation passes when the constraints hold and the point improvement is positive; otherwise the loop rolls back to the baseline automatically.
+- Phase 3: a change to inference settings (max tokens, retries) runs as twin experiments on the same tasks, because one experiment has one set of settings.
+- Phase 3: routed configurations snapshot each route's spec, so later edits can't change what a past experiment ran.
+
 ## Assumptions
 
 - Anthropic prices are not seeded. A paid model without a price is blocked until one is entered in Settings.
@@ -130,6 +191,9 @@ Nothing for Phase 2. Phase 3 starts from `kickoff-phase-3.txt`.
 
 - Phase 2 financial defaults are placeholders to replace with the user's own figures: labor at $50/hour, 15 minutes per manual task or failure, 20% of outputs reviewed for 2 minutes each, and $5,000 implementation. Every one is shown and editable.
 - AI explanations use `deepseek-flash`, the cheapest available hosted model.
+
+- LoLo and 9to5 are assumed to run on a Claude subscription, so their cost is "subscription (not metered)". If either ran on a metered API key, the list-price figure would be the real cost; the importer keeps it, so that's a one-line change.
+- Holdout validation uses the 7 holdout tasks, fewer than the 10 the statistics rules need, so holdout results are labeled indicative.
 
 ## Technical debt
 
@@ -143,6 +207,9 @@ Nothing for Phase 2. Phase 3 starts from `kickoff-phase-3.txt`.
 - About 200 lint warnings, mostly loose `any` types on API payloads.
 - Report charts appear only in the PDF; the Excel export has tables only.
 
+- About 260 lint warnings, mostly loose `any` types on API payloads.
+- The autonomous loop runs inside the API's worker. If the API restarts mid-iteration, the run resumes, but an interrupted iteration is recorded as tried and isn't repeated.
+
 ## Known limitations
 
 - Playground "context window" is recorded but not sent; LM Studio sets context at model load, and hosted APIs fix it per model.
@@ -150,10 +217,11 @@ Nothing for Phase 2. Phase 3 starts from `kickoff-phase-3.txt`.
 - Embedding similarity needs LM Studio's embedding model; without it the dimension shows "unavailable".
 - In a custom workflow, an agent's own model must be on the same provider as the experiment arm.
 - A per-agent budget stops an agent once it has spent more than its budget. A single call can still go over, because its cost is only known after it returns.
-- Recommendations on the dashboard are demo-only until the Phase 3 optimization engine.
+- Optimizer recommendations for prompt-level changes (agent responsibilities, redundant context) can't be validated by an automatic experiment; they need an edit in Agent Studio first.
+- 9to5 run logs report no final per-agent output token counts; agents show 0 output and only the run total is exact.
 
 ## Future improvements
 
 - Apply DeepSeek's cache-hit and off-peak prices using the reported cached tokens and timestamps.
 - Paired significance tests (Phase 2) next to the bootstrap intervals.
-- Trigger 9to5 and LoLo runs from Yardstick (after the Phase 3 importers).
+- Trigger 9to5 and LoLo runs from Yardstick (future work per the spec; the importers are read-only).

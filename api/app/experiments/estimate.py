@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..agents.routing import resolve as resolve_route
 from ..models import BenchmarkTask, ExecutionTrace, ExperimentArm
 from .pricing import LOCAL_PROVIDERS, cost_of, current_price, get_budget, month_spend
 
@@ -50,37 +51,49 @@ def estimate(
     avg_out = int(max_tokens * 0.6)
 
     for arm in arms:
-        spec = arm["spec"]
-        n_agents = len(spec["roles"])
+        n_agents = len(arm["spec"]["roles"])
         a_calls = a_in = a_out = 0
+        # Tokens per (provider, model): a routed configuration can use several.
+        by_model: dict[tuple[str, str], list[int]] = {}
         for t in tasks:
+            spec, prov, model, _ = resolve_route(arm["spec"], arm["provider_key"], arm["model_id"], t)
             base = (len(t.description) + len(t.input_data or "")) // 4 + 120
+            m = by_model.setdefault((prov, model), [0, 0, 0])
             for role in spec["roles"]:
                 deps = len(role.get("depends_on", []))
-                a_in += base + deps * avg_out
-                a_out += avg_out
-                a_calls += 1
-        a_calls *= repetitions
-        a_in *= repetitions
-        a_out *= repetitions
-        price = current_price(db, arm["provider_key"], arm["model_id"])
-        cost = cost_of(price, a_in, a_out)
-        if cost is None:
-            unpriced.append(f"{arm['provider_key']}/{arm['model_id']}")
-        else:
+                m[0] += base + deps * avg_out
+                m[1] += avg_out
+                m[2] += 1
+        cost: float | None = 0.0
+        a_seconds = 0.0
+        local = False
+        verified = True
+        for (prov, model), (m_in, m_out, m_calls) in by_model.items():
+            m_in, m_out, m_calls = m_in * repetitions, m_out * repetitions, m_calls * repetitions
+            a_in, a_out, a_calls = a_in + m_in, a_out + m_out, a_calls + m_calls
+            price = current_price(db, prov, model)
+            verified = verified and bool(price and price.verified)
+            c = cost_of(price, m_in, m_out)
+            if c is None:
+                unpriced.append(f"{prov}/{model}")
+                cost = None
+            elif cost is not None:
+                cost += c
+            m_local = prov in LOCAL_PROVIDERS
+            local = local or m_local
+            speed = measured_speed(db, model) or (DEFAULT_LOCAL_TOKENS_PER_S if m_local else DEFAULT_API_TOKENS_PER_S)
+            parallel = 1 if m_local else max(1, concurrency)
+            a_seconds += (m_out / speed + m_calls * (1.0 if m_local else 1.5)) / parallel
+        if cost is not None:
             total_cost += cost
-        local = arm["provider_key"] in LOCAL_PROVIDERS
-        speed = measured_speed(db, arm["model_id"]) or (DEFAULT_LOCAL_TOKENS_PER_S if local else DEFAULT_API_TOKENS_PER_S)
-        parallel = 1 if local else max(1, concurrency)
-        a_seconds = (a_out / speed + a_calls * (1.0 if local else 1.5)) / parallel
         seconds += a_seconds
         total_calls += a_calls
         total_in += a_in
         total_out += a_out
         arm_rows.append({"label": arm.get("label"), "agents": n_agents, "calls": a_calls, "input_tokens": a_in,
                          "output_tokens": a_out, "cost_usd": cost, "seconds": round(a_seconds),
-                         "price_verified": price.verified if price else None,
-                         "speed_source": "measured" if measured_speed(db, arm["model_id"]) else "default"})
+                         "price_verified": verified,
+                         "speed_source": "measured" if all(measured_speed(db, m) for _, m in by_model) else "default"})
 
     judge_calls = 0
     judge_cost: float | None = 0.0

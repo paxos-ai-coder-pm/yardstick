@@ -8,7 +8,7 @@ import { Bot, Eye, Pause, Play, RotateCcw, Sparkles } from "lucide-react";
 import { AgentGraph, type AgentState } from "@/components/agent-graph";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Empty, ErrorNote, Field, inputCls, Loading, NativeSelect, Panel, Pill, SimulatedBadge, Stat, StatusPill } from "@/components/ui-bits";
+import { costLabel, Empty, ErrorNote, Field, inputCls, Loading, NativeSelect, Panel, Pill, SimulatedBadge, SourceBadge, Stat, StatusPill } from "@/components/ui-bits";
 import { ApiError, post, type ArchSpec } from "@/lib/api";
 import { ARCH_NAMES, label, num, secs, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
@@ -69,6 +69,7 @@ export function RunView({ id, compact = false }: { id: number; compact?: boolean
         {data.failure_type && <Pill tone="danger">{data.analysis?.label ?? label(data.failure_type)}</Pill>}
         {data.grading_confidence && <Pill>{label(data.grading_confidence)}</Pill>}
         {demo && <SimulatedBadge />}
+        <SourceBadge system={data.source_system} />
         <span className="text-xs text-muted-foreground">
           {ARCH_NAMES[data.architecture] ?? data.architecture} · {data.model} · repetition {data.repetition} ·{" "}
           <Link className="text-primary hover:underline" href={`/experiments/${data.experiment.id}`}>{data.experiment.name}</Link>
@@ -80,14 +81,15 @@ export function RunView({ id, compact = false }: { id: number; compact?: boolean
         <Stat label="Latency" value={secs(data.latency_ms)} />
         <Stat label="Input tokens" value={num(data.input_tokens)} sub={cached ? `${num(cached)} cached` : undefined} />
         <Stat label="Output tokens" value={num(data.output_tokens)} sub={reasoning ? `${num(reasoning)} hidden reasoning` : undefined} />
-        <Stat label="Cost" value={data.cost_usd == null ? "Unpriced" : usd(data.cost_usd)} sub={!data.cost_verified && data.cost_usd != null ? "unverified price" : undefined} />
+        <Stat label="Cost" value={costLabel(data.cost_usd, data.cost_basis, (v) => usd(v))} sub={data.cost_basis === "subscription" ? (data.reported_cost_usd ? `not metered; tool reported ${usd(data.reported_cost_usd)} list price` : "not metered") : !data.cost_verified && data.cost_usd != null ? "unverified price" : undefined} />
         <Stat label="Retries" value={data.retries} />
         <Stat label="Quality" value={data.quality_score == null ? "—" : (data.quality_score * 100).toFixed(0)} />
       </div>
 
-      {(data.grading_confidence === "grading_failed" || (data.task.eval_method === "judge" && data.evaluations.length > 0)) && !demo && <RegradeBar id={data.id} broken={data.grading_confidence === "grading_failed"} onDone={refresh} />}
+      {(data.grading_confidence === "grading_failed" || (data.task.eval_method === "judge" && data.evaluations.length > 0)) && data.data_source === "live" && <RegradeBar id={data.id} broken={data.grading_confidence === "grading_failed"} onDone={refresh} />}
       {data.analysis && <Classification run={data} onExplained={refresh} />}
-      {!demo && <ReplayBar run={data} />}
+      {data.data_source === "imported" && <ImportedFacts run={data} />}
+      {data.data_source === "live" && <ReplayBar run={data} />}
 
       {traces.length > 0 && data.spec && <Playback spec={data.spec} traces={traces} selected={selected} onSelect={setSelected} compact={compact} />}
 
@@ -185,8 +187,8 @@ function Classification({ run, onExplained }: { run: any; onExplained: () => voi
               <p className="mt-2 text-[11px] text-muted-foreground">Written by {a.ai_model} from the evidence on this page{a.ai_cost_usd ? ` · ${usd(a.ai_cost_usd)}` : ""}.</p>
               {!demo && <Button size="xs" variant="ghost" className="mt-1" onClick={explain} disabled={busy}>Regenerate</Button>}
             </>
-          ) : demo ? (
-            <p className="text-sm text-muted-foreground">Not available for simulated runs.</p>
+          ) : data_source_not_live(run) ? (
+            <p className="text-sm text-muted-foreground">Not available for {run.data_source === "demo" ? "simulated" : "imported"} runs.</p>
           ) : (
             <>
               <p className="text-sm text-muted-foreground">Ask a model to read the trace and suggest a cause. It sees the same evidence shown here, and its answer stays separate from the rule-based analysis.</p>
@@ -196,6 +198,31 @@ function Classification({ run, onExplained }: { run: any; onExplained: () => voi
           )}
         </div>
       </div>
+    </Panel>
+  );
+}
+
+function data_source_not_live(run: any) {
+  return run.data_source !== "live";
+}
+
+function ImportedFacts({ run }: { run: any }) {
+  const x = run.extra ?? {};
+  const rows: [string, React.ReactNode][] = x.source === "LoLo" ? [
+    ["Project", x.project], ["Experiment", `#${x.experiment_id}`], ["Decision", x.decision],
+    [x.metric_name ? `Metric (${x.metric_name})` : "Metric", `${x.metric ?? "—"}${x.metric_unit ? ` ${x.metric_unit}` : ""} · best so far ${x.best_so_far ?? "—"}`],
+    ["Checks", x.tests_total ? `${x.tests_passed} of ${x.tests_total} passing` : "—"], ["Commit", x.commit ?? "—"],
+    ["Claude Code sessions", x.sessions ?? "—"], ["Files changed", (x.files_changed ?? []).length],
+  ] : [
+    ["Project", x.project], ["Job", x.job_id], ["Status", x.status], ["Attempts", x.attempts], ["Team size", x.size],
+    ["Tasks on the board", x.task_count ?? "—"], ["Models", (x.models ?? []).join(", ") || "—"],
+  ];
+  return (
+    <Panel title={`Imported from ${x.source ?? "another tool"}`} subtitle="Recorded by the source tool and read without changing it. Yardstick didn't run or grade this.">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-4">
+        {rows.map(([k, v]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="truncate">{v ?? "—"}</dd></div>)}
+      </dl>
+      <p className="mt-3 text-xs text-muted-foreground">Cost: subscription (not metered).{run.reported_cost_usd ? ` Claude Code printed a list-price equivalent of ${usd(run.reported_cost_usd)}, which isn't billed on a subscription and isn't counted as spend.` : ""} {x.token_note ?? ""}</p>
     </Panel>
   );
 }
@@ -373,7 +400,7 @@ function StepBody({ t, spec }: { t: Trace; spec: ArchSpec | null }) {
       <div className="tabular flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
         <span>Model: {t.model}</span><span>Status: {t.status}</span><span>Latency: {secs(t.latency_ms)}</span>
         <span>Tokens: {num(t.input_tokens)} in / {num(t.output_tokens)} out{t.reasoning_tokens ? ` (${num(t.reasoning_tokens)} reasoning)` : ""}{t.cached_input_tokens ? ` · ${num(t.cached_input_tokens)} cached` : ""}</span>
-        <span>Cost: {t.cost_usd == null ? "unpriced" : usd(t.cost_usd)}</span>
+        <span>Cost: {t.cost_usd == null ? "not metered or unpriced" : usd(t.cost_usd)}</span>
         <span>Reads: {t.depends_on?.length ? t.depends_on.map(title).join(", ") : "the task only"}</span>
       </div>
       {t.error && <p className="rounded bg-destructive/8 p-2 text-destructive">{t.error}</p>}

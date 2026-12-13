@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api", tags=["dashboard"])
 
 @router.get("/dashboard")
 def get_dashboard(
-    source: str = Query("demo", pattern="^(demo|live)$"),
+    source: str = Query("demo", pattern="^(demo|live|imported)$"),
     date_from: str | None = None,
     date_to: str | None = None,
     provider: str | None = None,
@@ -32,7 +32,7 @@ def get_dashboard(
 
 
 @router.get("/dashboard/filters")
-def filter_options(source: str = Query("demo", pattern="^(demo|live)$"), db: Session = Depends(get_db)):
+def filter_options(source: str = Query("demo", pattern="^(demo|live|imported)$"), db: Session = Depends(get_db)):
     base = (select(ExperimentArm).join(Experiment).where(Experiment.data_source == source))
     arms = list(db.execute(base).scalars())
     exps = list(db.execute(select(Experiment.id, Experiment.name).where(Experiment.data_source == source)
@@ -53,7 +53,7 @@ def filter_options(source: str = Query("demo", pattern="^(demo|live)$"), db: Ses
 
 
 @router.get("/evaluations")
-def evaluations(source: str = Query("live", pattern="^(demo|live)$"), limit: int = 200, db: Session = Depends(get_db)):
+def evaluations(source: str = Query("live", pattern="^(demo|live|imported)$"), limit: int = 200, db: Session = Depends(get_db)):
     from ..models import EvaluationResult
 
     rows = db.execute(
@@ -81,7 +81,7 @@ def evaluations(source: str = Query("live", pattern="^(demo|live)$"), limit: int
 
 
 @router.get("/costs")
-def costs(source: str = Query("live", pattern="^(demo|live)$"), db: Session = Depends(get_db)):
+def costs(source: str = Query("live", pattern="^(demo|live|imported)$"), db: Session = Depends(get_db)):
     from collections import defaultdict
 
     from ..analytics import load_runs

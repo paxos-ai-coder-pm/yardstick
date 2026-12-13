@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .db import session_scope
 from .experiments.worker import worker_loop
-from .routers import analysis, catalog, dashboard, experiments, playground, system
+from .routers import analysis, catalog, dashboard, experiments, integrations, optimize, playground, system
 from .routers import finance as finance_router
 from .seed.base import seed_base
 from .seed.demo import seed_demo
@@ -77,5 +77,5 @@ async def rate_limit(request: Request, call_next):
 
 
 for r in (system.router, catalog.router, playground.router, experiments.router, dashboard.router, analysis.router,
-          finance_router.router):
+          finance_router.router, integrations.router, optimize.router):
     app.include_router(r)

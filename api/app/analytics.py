@@ -91,6 +91,10 @@ def run_metrics(runs: list[dict], full_ci: bool = False) -> dict:
         "failures": dict(failures),
         "tasks": len(tasks),
         "insufficient_sample": len(tasks) < MIN_TASKS_PER_ARM,
+        # Imported runs on a subscription have no metered cost; say so rather than "unpriced".
+        "cost_basis": "subscription" if attempted and all(r.get("cost_basis") == "subscription" for r in attempted)
+        else "metered",
+        "reported_cost_usd": sum(r.get("reported_cost_usd") or 0 for r in attempted) or None,
     }
 
 
@@ -131,7 +135,8 @@ def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
             "quality_score": run.quality_score, "grading_confidence": run.grading_confidence,
             "latency_ms": run.latency_ms, "cost_usd": run.cost_usd, "cost_verified": run.cost_verified,
             "input_tokens": run.input_tokens, "output_tokens": run.output_tokens, "retries": run.retries,
-            "failure_type": run.failure_type, "repetition": run.repetition,
+            "failure_type": run.failure_type, "repetition": run.repetition, "cost_basis": run.cost_basis,
+            "source_system": run.source_system, "reported_cost_usd": run.reported_cost_usd,
             "when": run.finished_at or run.started_at or exp.created_at,
         })
     return out

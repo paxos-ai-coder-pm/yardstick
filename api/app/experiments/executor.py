@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..agents.routing import resolve as resolve_route
 from ..agents.runner import BudgetExhausted, run_architecture
 from ..config import get_settings
 from ..db import session_scope
@@ -146,18 +147,23 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
         arm: ExperimentArm = run.arm
         task: BenchmarkTask = run.task
         exp: Experiment = db.get(Experiment, experiment_id)
-        spec = arm.config_snapshot["spec"]
+        # A routed configuration picks the architecture and model for this task.
+        spec, provider_key, model_id, route = resolve_route(arm.config_snapshot["spec"], arm.provider_key,
+                                                            arm.model_id, task)
         params = dict(exp.config.get("params", {}))
         run.status = "running"
         run.started_at = now()
-        price = current_price(db, arm.provider_key, arm.model_id)
+        if route:
+            run.extra = {**(run.extra or {}), "route": route, "routed_model": model_id, "routed_provider": provider_key}
+        price = current_price(db, provider_key, model_id)
         task_snapshot = {
             "id": task.id, "key": task.task_key, "description": task.description,
             # The experiment's limit overrides the task default, because local models are slow.
             "max_time_s": int(exp.config.get("max_time_s") or task.max_time_s),
         }
-        arm_label, provider_key, model_id = arm.label, arm.provider_key, arm.model_id
+        arm_label = arm.label + (f" → {route}" if route else "")
         jcfg_raw = exp.config.get("judge")
+        exp_limit = exp.config.get("max_cost_usd")
     events.publish(experiment_id, {"type": "run_started", "run_id": run_id, "arm": arm_label,
                                    "task": task_snapshot["key"], "spec": {
                                        "roles": [{"name": r["name"], "title": r.get("title", r["name"]),
@@ -173,7 +179,10 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
             return
         with session_scope() as db:
             b = get_budget(db)
-            if experiment_spend(db, experiment_id) >= b.experiment_cap_usd:
+            spent = experiment_spend(db, experiment_id)
+            if exp_limit is not None and spent >= exp_limit:
+                raise BudgetExhausted(f"This experiment's ${exp_limit:.2f} spending limit reached")
+            if spent >= b.experiment_cap_usd:
                 raise BudgetExhausted(f"Experiment cap of ${b.experiment_cap_usd:.2f} reached")
             if month_spend(db) >= b.monthly_cap_usd:
                 raise BudgetExhausted(f"Monthly cap of ${b.monthly_cap_usd:.2f} reached")

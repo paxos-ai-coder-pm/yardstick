@@ -1,3 +1,9 @@
+from pathlib import Path
+
+# AI-projects/ when running from the repository (api/app/config.py). In Docker the app sits at
+# /app/app, which has no such parent; LOLO_PATH and NINETOFIVE_PATH point at the mounts there.
+_parents = Path(__file__).resolve().parents
+_PROJECTS = _parents[3] if len(_parents) > 3 else Path("/imports")
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -30,6 +36,9 @@ class Settings(BaseSettings):
     sandbox_image: str = "python:3.12-slim"
     worker_enabled: bool = True
     seed_demo_data: bool = True
+    # Read-only sources for the importers. Defaults assume the sibling folders in AI-projects.
+    lolo_path: str = str(_PROJECTS / "loop_agent")
+    ninetofive_path: str = str(_PROJECTS / "vikrants-dev-studio")
     cors_origins: str = "http://localhost:3000"
 
 

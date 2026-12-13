@@ -6,7 +6,7 @@ import { Search } from "lucide-react";
 import { useAppState } from "@/components/app-state";
 import { EmptyTraces } from "@/components/run-view";
 import { Button } from "@/components/ui/button";
-import { inputCls, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, StatusPill } from "@/components/ui-bits";
+import { costLabel, inputCls, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, SourceBadge, StatusPill } from "@/components/ui-bits";
 import { ARCH_NAMES, date, num, secs, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 
@@ -92,8 +92,8 @@ export default function TracesPage() {
                       <td className="tabular py-2">{r.steps}</td>
                       <td className="tabular py-2">{secs(r.latency_ms)}</td>
                       <td className="tabular py-2">{num(r.tokens)}</td>
-                      <td className="tabular py-2">{r.cost_usd == null ? "Unpriced" : usd(r.cost_usd)}</td>
-                      <td className="py-2 text-xs text-muted-foreground">{date(r.finished_at)}{r.data_source === "demo" && <div><SimulatedBadge /></div>}</td>
+                      <td className="tabular py-2">{costLabel(r.cost_usd, r.cost_basis, (v) => usd(v))}</td>
+                      <td className="py-2 text-xs text-muted-foreground">{date(r.finished_at)}{r.data_source === "demo" && <div><SimulatedBadge /></div>}{r.source_system && <div><SourceBadge system={r.source_system} /></div>}</td>
                     </tr>
                   ))}
                 </tbody>

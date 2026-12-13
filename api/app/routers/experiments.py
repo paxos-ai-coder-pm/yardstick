@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..agents.routing import route_models
 from ..analytics import comparison
 from ..config import get_settings
 from ..db import SessionLocal, get_db
@@ -117,7 +118,8 @@ def _resolve(db: Session, body: ExperimentBody):
     has_judge_tasks = any(t.eval_method == "judge" for t in tasks)
     if has_judge_tasks:
         if body.use_judge:
-            judge = pick_judge(db, body, {a.model_id for a in body.arms})
+            tested = {a.model_id for a in body.arms} | {m for _, c in arms for m in route_models(c.spec)}
+            judge = pick_judge(db, body, tested)
         if judge is None:
             tasks = [t for t in tasks if t.eval_method != "judge"]
             if not tasks:
@@ -151,7 +153,7 @@ def exp_dict(e: Experiment, spent: float | None = None) -> dict:
     return {"id": e.id, "name": e.name, "description": e.description, "hypothesis": e.hypothesis,
             "dataset_id": e.dataset_id, "dataset": e.dataset.name if e.dataset else None, "config": e.config,
             "status": e.status, "status_note": e.status_note, "data_source": e.data_source, "estimate": e.estimate,
-            "archived": e.archived, "created_at": e.created_at.isoformat(),
+            "archived": e.archived, "created_at": e.created_at.isoformat(), "source_system": e.source_system,
             "started_at": e.started_at.isoformat() if e.started_at else None,
             "finished_at": e.finished_at.isoformat() if e.finished_at else None, "spent_usd": spent,
             "arms": [{"id": a.id, "label": a.label, "provider_key": a.provider_key, "model_id": a.model_id,
@@ -224,7 +226,9 @@ class StartBody(BaseModel):
 def start(eid: int, body: StartBody = StartBody(), db: Session = Depends(get_db)):
     e = _get(db, eid)
     if e.data_source != "live":
-        raise HTTPException(400, "Demo experiments are simulated and can't be run. Duplicate it to run it live.")
+        raise HTTPException(400, "Imported experiments record runs from another tool and can't be run here."
+                            if e.data_source == "imported" else
+                            "Demo experiments are simulated and can't be run. Duplicate it to run it live.")
     if e.status not in ("draft",):
         raise HTTPException(409, f"Experiment is {e.status}; only a draft can be started")
     tasks = selected_tasks(db, e)
@@ -294,6 +298,8 @@ def cancel(eid: int, db: Session = Depends(get_db)):
 @router.post("/experiments/{eid}/duplicate")
 def duplicate(eid: int, db: Session = Depends(get_db)):
     src = _get(db, eid)
+    if src.data_source == "imported":
+        raise HTTPException(400, "Imported experiments record runs from another tool; there is nothing to re-run here.")
     cfg = {k: v for k, v in src.config.items() if k != "seed"}
     exp = Experiment(name=f"{src.name} (copy)", description=src.description, hypothesis=src.hypothesis,
                      dataset_id=src.dataset_id, config=cfg, status="draft", data_source="live",
@@ -326,7 +332,8 @@ def run_dict(r: ExperimentRun, full: bool = False) -> dict:
          "quality_score": r.quality_score, "grading_confidence": r.grading_confidence, "latency_ms": r.latency_ms,
          "input_tokens": r.input_tokens, "output_tokens": r.output_tokens, "cost_usd": r.cost_usd,
          "cost_verified": r.cost_verified, "retries": r.retries, "failure_type": r.failure_type, "error": r.error,
-         "data_source": r.data_source}
+         "data_source": r.data_source, "source_system": r.source_system, "cost_basis": r.cost_basis,
+         "reported_cost_usd": r.reported_cost_usd, "extra": r.extra or {}}
     if full:
         from ..failures import TAXONOMY
 

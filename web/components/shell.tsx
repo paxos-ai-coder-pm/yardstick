@@ -31,12 +31,12 @@ const NAV: { section: string; items: Item[] }[] = [
   { section: "Intelligence", items: [
     { href: "/costs", label: "Cost Analytics", icon: CircleDollarSign },
     { href: "/roi", label: "ROI Calculator", icon: Calculator },
-    { href: "/optimization", label: "Optimization Engine", icon: Wand2, phase: 3 },
-    { href: "/autonomous", label: "Autonomous Experiments", icon: Repeat, phase: 3 },
+    { href: "/optimization", label: "Optimization Engine", icon: Wand2 },
+    { href: "/autonomous", label: "Autonomous Experiments", icon: Repeat },
   ] },
   { section: "Management", items: [
     { href: "/reports", label: "Reports", icon: BarChart3 },
-    { href: "/integrations", label: "Integrations", icon: Plug, phase: 3 },
+    { href: "/integrations", label: "Integrations", icon: Plug },
     { href: "/settings", label: "Settings", icon: Settings },
   ] },
 ];
@@ -128,7 +128,7 @@ export function SourceToggle() {
   const { source, setSource } = useAppState();
   return (
     <div className="inline-flex rounded-lg border bg-card p-0.5 text-xs" role="radiogroup" aria-label="Data source">
-      {(["demo", "live"] as const).map((s) => (
+      {(["demo", "live", "imported"] as const).map((s) => (
         <button
           key={s}
           role="radio"
@@ -139,7 +139,7 @@ export function SourceToggle() {
             source === s ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
           )}
         >
-          {s === "demo" ? "Demo data" : "Live data"}
+          {s === "demo" ? "Demo data" : s === "live" ? "Live data" : "Imported"}
         </button>
       ))}
     </div>
