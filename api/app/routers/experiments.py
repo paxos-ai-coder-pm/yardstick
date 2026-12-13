@@ -8,7 +8,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..agents.routing import route_models
@@ -19,6 +19,7 @@ from ..experiments import events
 from ..experiments.estimate import arm_dicts, estimate
 from ..experiments.executor import queue_experiment, selected_tasks
 from ..experiments.pricing import experiment_spend
+from ..product_analytics import track
 from ..models import (
     AgentConfiguration,
     AuditLog,
@@ -182,6 +183,7 @@ def create(body: ExperimentBody, db: Session = Depends(get_db)):
                              is_baseline=a.is_baseline or (not has_baseline and i == 0),
                              config_snapshot={"spec": c.spec, "version": c.version, "name": c.name}))
     db.add(AuditLog(action="experiment.create", entity="experiment", entity_id=exp.id, details={"arms": len(arms)}))
+    track(db, "experiment_created", experiment_id=exp.id, arms=len(arms), tasks=len(tasks))
     db.commit()
     db.refresh(exp)
     return exp_dict(exp)
@@ -249,7 +251,15 @@ def start(eid: int, body: StartBody = StartBody(), db: Session = Depends(get_db)
                                   "needs_confirmation": True, "estimate": est})
     if est["decision"] == "confirm":
         e.confirmed_cost_usd = est["cost_usd"]
+    # Claim the draft atomically, so two Start clicks at once can't queue it twice.
+    db.flush()
+    claimed = db.execute(update(Experiment).where(Experiment.id == eid, Experiment.status == "draft")
+                         .values(status="queued").execution_options(synchronize_session=False)).rowcount
+    if not claimed:
+        db.rollback()
+        raise HTTPException(409, "Experiment was already started")
     queue_experiment(db, e)
+    track(db, "experiment_started", experiment_id=e.id, estimated_cost_usd=est["cost_usd"])
     db.commit()
     return get_experiment(eid, db)
 

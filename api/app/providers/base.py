@@ -40,7 +40,10 @@ class ProviderError(Exception):
     """A failed provider call, already classified into a failure type from the spec."""
 
     def __init__(self, failure_type: str, message: str, retryable: bool = False):
-        super().__init__(message)
+        # Provider replies can echo request headers; keep keys out of stored errors and logs.
+        from ..security import redact
+
+        super().__init__(redact(message))
         self.failure_type = failure_type  # timeout | rate_limit | api_error | context_overflow
         self.retryable = retryable
 

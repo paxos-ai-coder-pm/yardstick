@@ -14,6 +14,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..experiments.pricing import cost_of, current_price, get_budget, month_spend, record_spend
 from ..failures import TAXONOMY, label
+from ..product_analytics import track
 from ..models import (
     AgentConfiguration,
     AuditLog,
@@ -236,6 +237,7 @@ async def explain(rid: int, db: Session = Depends(get_db)):
     a.ai_explanation, a.ai_model, a.ai_cost_usd, a.ai_created_at = text, model_id, cost, datetime.now(UTC)
     db.add(AuditLog(action="run.explain", entity="experiment_run", entity_id=run.id,
                     details={"model": model_id, "cost_usd": cost}))
+    track(db, "ai_explanation_requested", run_id=run.id, cost_usd=cost)
     db.commit()
     return {"ai_explanation": text, "ai_model": model_id, "ai_cost_usd": cost,
             "ai_created_at": a.ai_created_at.isoformat(), "local": provider_key == "lmstudio"}
@@ -296,6 +298,7 @@ def replay(rid: int, body: ReplayBody, db: Session = Depends(get_db)):
     exp = create(eb, db)
     e = db.get(Experiment, exp["id"])
     e.config = {**e.config, "replay_of_run": rid, "replay_changes": changes}
+    track(db, "replay_started", run_id=rid, experiment_id=e.id)
     db.commit()
     exp["config"] = e.config
     return exp

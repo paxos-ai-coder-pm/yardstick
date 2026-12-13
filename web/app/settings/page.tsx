@@ -8,17 +8,19 @@ import { ErrorNote, Field, Loading, NativeSelect, PageHeader, Panel, Pill, input
 import { post, put } from "@/lib/api";
 import { date, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
+import { ProductAnalyticsPanel } from "@/components/product-analytics";
 
 export default function SettingsPage() {
   return (
     <div>
-      <PageHeader title="Settings" description="Connect providers, set budget caps and enter model prices." />
+      <PageHeader title="Settings" description="Connect providers, set budget caps, enter model prices and see product analytics." />
       <div className="space-y-4">
         <Providers />
         <div className="grid gap-4 lg:grid-cols-2">
           <BudgetPanel />
           <PricingPanel />
         </div>
+        <ProductAnalyticsPanel />
       </div>
     </div>
   );

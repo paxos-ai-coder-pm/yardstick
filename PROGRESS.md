@@ -1,6 +1,22 @@
 # Yardstick progress
 
-Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 3 complete (2026-12-13).** Next: Phase 4, polish and proof (start from `kickoff-phase-4.txt`).
+Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 4, polish and proof (started 2026-12-13).** Phases 1 to 3 complete.
+
+## Phase 4 plan
+
+Exit criteria (spec): CI passes on a clean clone. A new user can follow the README on Windows or Linux and reach the dashboard in demo mode without help. The kickoff asks for both Windows and Linux.
+
+Start check: 90 backend tests pass, typecheck clean, lint 0 errors, and the demo browser test passes against the running app (3/3). Nothing had broken since Phase 3.
+
+| # | Task | Depends on | Acceptance |
+|---|---|---|---|
+| 1 | **Clean-clone setup.** `docker compose up` works without a `.env` file and without the LoLo and 9to5 folders next to the clone. The importer mounts default to empty folders inside the repo, and the importers report "nothing found" instead of failing. README links don't point outside the repo. | - | A fresh clone with no `.env` and no sibling folders starts and shows the demo dashboard. |
+| 2 | **Security hardening.** Go through the spec's security list. Add: redaction of keys and tokens from logs and stored error text, security headers on the API and web app, ports bound to localhost only, the web container running as a non-root user, an upper limit on request body size, and dependency audits (`pip-audit`, `npm audit`) in CI. | - | Tests cover redaction, headers and the body limit. Audits report no high or critical issues, or each one is recorded with a reason. |
+| 3 | **Product analytics.** A `product_events` table, events emitted for user actions (not demo seeding), and an endpoint and Settings panel computing the spec's north star, adoption and business-value metrics from those events. Metrics with no instrumented source (customer satisfaction, human review effort) say so. No values go into any document. | - | Tests check that actions emit events, demo seeding emits none, and each metric is computed from events. |
+| 4 | **Performance.** Performance tests (`pytest -m perf`) on a seeded database of thousands of runs with time limits on the dashboard, comparison, traces and failures endpoints, plus a browser page-load check. Profile and fix whatever misses its limit. | - | Perf tests pass locally and in CI. Before and after timings are recorded here. |
+| 5 | **Engineering deliverables.** `docs/architecture.md` (components, data flow, security model and the multi-user auth and access-control design), a system architecture diagram and an entity relationship diagram (Mermaid, the ERD generated from the models by a script), API documentation generated from the OpenAPI schema, and the benchmark datasets as files in `datasets/`. | - | Every item on the spec's engineering deliverables list exists and is linked from the README. |
+| 6 | **CI on GitHub Actions.** Backend tests (including the Docker sandbox tests), migrations applied to a real Postgres, perf tests and `pip-audit` on Ubuntu; lint, typecheck, build and `npm audit` for the web app; `docker compose up --build` from the checkout plus the demo and page-load browser tests; backend tests and web build on Windows. Paid browser tests stay out of CI. | 1-5 | All jobs green on GitHub. |
+| 7 | **README test from a clean clone.** Clone from GitHub into a new folder and follow the README word for word on Windows, then in Linux (WSL Ubuntu), fixing every step that doesn't work. | 6 | Both reach the demo dashboard, checked with the demo browser test against each. |
 
 ## Phase 3 plan
 

@@ -5,6 +5,7 @@ import { GeistSans } from "geist/font/sans";
 import "./globals.css";
 import { AppStateProvider, ThemedToaster } from "@/components/app-state";
 import { MobileNav, Sidebar } from "@/components/shell";
+import { PageTracker } from "@/components/page-tracker";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin"] });
@@ -35,6 +36,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </div>
           </div>
           <ThemedToaster />
+          <Suspense fallback={null}>
+            <PageTracker />
+          </Suspense>
         </AppStateProvider>
       </body>
     </html>

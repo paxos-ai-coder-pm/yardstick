@@ -11,6 +11,7 @@ from .. import autonomous as auto
 from ..analytics import load_runs, run_metrics
 from ..db import get_db
 from ..experiments.pricing import get_budget
+from ..product_analytics import change_properties, track
 from ..models import AgentConfiguration, AuditLog, AutonomousRun, Dataset, Experiment, Job, OptimizationRecommendation
 from ..optimizer import analyze, create_routed_config
 from ..stats import paired_improvement, paired_tests
@@ -78,6 +79,9 @@ def _validation(db: Session, r: OptimizationRecommendation) -> dict | None:
     new_status = "validated" if holds else "rejected"
     if r.status != new_status:
         r.status = new_status
+        track(db, "recommendation_validated", recommendation_id=r.id, strategy=r.strategy, verdict=out["verdict"],
+              experiment_id=e.id, tasks=cost.get("tasks"), insufficient_sample=cost["insufficient_sample"],
+              **change_properties(run_metrics(base), cm, cost))
     return out
 
 
@@ -139,6 +143,7 @@ def validate(rid: int, body: ValidateBody = ValidateBody(), db: Session = Depend
         arms=[{**cur, "is_baseline": True}, {**cand, "is_baseline": False}],
         params={"max_tokens": 2000, "temperature": 0.2, "max_retries": 2, "timeout_s": 300}), db)
     r.status, r.validation_experiment_id = "validating", exp["id"]
+    track(db, "recommendation_accepted", recommendation_id=r.id, strategy=r.strategy, experiment_id=exp["id"])
     db.commit()
     return exp
 
@@ -149,6 +154,7 @@ def dismiss(rid: int, db: Session = Depends(get_db)):
     if r is None:
         raise HTTPException(404, "Recommendation not found")
     r.status = "dismissed"
+    track(db, "recommendation_dismissed", recommendation_id=r.id, strategy=r.strategy)
     db.commit()
     return {"dismissed": rid}
 
@@ -283,6 +289,7 @@ def start_auto(aid: int, body: StartBody = StartBody(), db: Session = Depends(ge
     r.status = "queued"
     db.add(Job(kind="autonomous_run", payload={"run_id": r.id}))
     db.add(AuditLog(action="autonomous.start", entity="autonomous_run", entity_id=r.id, details={"cap": cap}))
+    track(db, "autonomous_started", autonomous_run_id=r.id, spend_limit_usd=cap)
     db.commit()
     return _auto_dict(db, r)
 

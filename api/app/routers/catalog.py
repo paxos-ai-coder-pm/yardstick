@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..agents.architectures import stages_from_graph, validate_spec
 from ..db import get_db
+from ..product_analytics import track
 from ..models import AgentConfiguration, AuditLog, BenchmarkTask, Dataset
 
 router = APIRouter(prefix="/api", tags=["catalog"])
@@ -144,6 +145,7 @@ async def upload(name: str = Form(..., min_length=1, max_length=200), descriptio
     for t in clean:
         db.add(BenchmarkTask(dataset_id=ds.id, **t))
     db.add(AuditLog(action="dataset.upload", entity="dataset", entity_id=ds.id, details={"tasks": len(clean)}))
+    track(db, "dataset_uploaded", dataset_id=ds.id, tasks=len(clean))
     db.commit()
     return {"id": ds.id, "version": version, "tasks": len(clean)}
 
@@ -203,5 +205,6 @@ def create_config(body: ConfigBody, db: Session = Depends(get_db)):
     db.flush()
     db.add(AuditLog(action="agent_config.create", entity="agent_configuration", entity_id=c.id,
                     details={"version": version}))
+    track(db, "agent_config_saved", agent_configuration_id=c.id, version=version)
     db.commit()
     return config_dict(c)

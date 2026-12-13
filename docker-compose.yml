@@ -5,7 +5,8 @@ services:
       POSTGRES_USER: yardstick
       POSTGRES_PASSWORD: yardstick
       POSTGRES_DB: yardstick
-    ports: ["5432:5432"]
+    # Bound to this machine only; the password is a local default.
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U yardstick"]
@@ -14,7 +15,10 @@ services:
 
   api:
     build: ./api
-    env_file: [.env]
+    # Optional: with no .env the app starts on demo data.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql+psycopg://yardstick:yardstick@postgres:5432/yardstick
       # LM Studio runs on the host machine.
@@ -24,14 +28,14 @@ services:
       LOLO_PATH: /imports/lolo
       NINETOFIVE_PATH: /imports/9to5
     extra_hosts: ["host.docker.internal:host-gateway"]
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     # The code sandbox starts throwaway containers through the host's Docker.
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # LoLo and 9to5, mounted read-only so the importers can't change them. Override the paths
-      # with LOLO_DIR and NINETOFIVE_DIR if the projects live elsewhere.
-      - ${LOLO_DIR:-../loop_agent}:/imports/lolo:ro
-      - ${NINETOFIVE_DIR:-../vikrants-dev-studio}:/imports/9to5:ro
+      # LoLo and 9to5, mounted read-only so the importers can't change them. Set LOLO_DIR and
+      # NINETOFIVE_DIR in .env to their folders; by default these are empty folders in the repo.
+      - ${LOLO_DIR:-./imports/lolo}:/imports/lolo:ro
+      - ${NINETOFIVE_DIR:-./imports/9to5}:/imports/9to5:ro
     depends_on:
       postgres: {condition: service_healthy}
 
@@ -42,7 +46,7 @@ services:
         NEXT_PUBLIC_API_URL: http://localhost:8000
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
 
 volumes:

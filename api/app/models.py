@@ -472,3 +472,17 @@ class AutonomousRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductEvent(Base):
+    """A product analytics event: something a user did, or an outcome of it. Demo seeding and imports
+    of other tools' history never write these. `actor` is "local" until multi-user auth exists."""
+
+    __tablename__ = "product_events"
+    __table_args__ = (Index("ix_product_events_name_at", "name", "occurred_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(60))
+    actor: Mapped[str] = mapped_column(String(100), default="local")
+    session_id: Mapped[str | None] = mapped_column(String(64))
+    properties: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

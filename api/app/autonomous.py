@@ -29,6 +29,7 @@ from .db import session_scope
 from .experiments.estimate import estimate
 from .experiments.executor import execute_experiment, selected_tasks
 from .experiments.pricing import current_price, experiment_spend
+from .product_analytics import change_properties, track
 from .models import AgentConfiguration, AuditLog, AutonomousRun, BenchmarkTask, ExecutionTrace, Experiment
 from .stats import LOWER_IS_BETTER, MIN_PAIRED_TASKS, paired_improvement
 
@@ -502,6 +503,10 @@ async def _finish(run_id: int, reason: str, achieved: bool) -> None:
         run.finished_at = now()
         db.add(AuditLog(action="autonomous.finish", entity="autonomous_run", entity_id=run.id,
                         details={"reason": run.stop_reason, "holdout": verdict["status"], "spent": run.spent_usd}))
+        kept = passed and run.current_version != 1
+        track(db, "autonomous_finished", autonomous_run_id=run.id, kept=kept, holdout=verdict["status"],
+              metric=metric, spent_usd=run.spent_usd,
+              **(change_properties(run_metrics(b), fm, imp if metric == "cost_per_success" else None) if kept else {}))
 
 
 def rollback(db: Session, run: AutonomousRun, version: int) -> None:

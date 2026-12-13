@@ -18,6 +18,7 @@ from ..config import get_settings
 from ..db import session_scope
 from ..evaluation.engine import grade
 from ..failures import record_analysis
+from ..product_analytics import experiment_outcome, track
 from ..models import (
     AuditLog,
     BenchmarkTask,
@@ -86,6 +87,8 @@ def _set_status(experiment_id: int, status: str, note: str = "") -> None:
             exp.status_note = note
         if status in ("completed", "cancelled", "failed", "budget_exhausted"):
             exp.finished_at = now()
+            if exp.data_source == "live":
+                track(db, "experiment_completed", status=status, **experiment_outcome(db, exp))
     events.publish(experiment_id, {"type": "experiment_status", "status": status, "note": note})
 
 

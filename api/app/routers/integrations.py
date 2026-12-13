@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..importers import SOURCES, SUBSCRIPTION_NOTE, run_import
+from ..product_analytics import track
 from ..models import AuditLog, Experiment, ExperimentRun
 
 router = APIRouter(prefix="/api", tags=["integrations"])
@@ -67,5 +68,6 @@ def do_import(source: str, body: ImportBody = ImportBody(), db: Session = Depend
     except (OSError, ValueError) as e:
         db.rollback()
         raise HTTPException(400, f"Import failed: {e}") from e
+    track(db, "import_completed", source=source, runs=result.get("runs"))
     db.commit()
     return result

@@ -12,6 +12,7 @@ os.environ["DEEPSEEK_API_KEY"] = ""  # never call real paid APIs from tests
 import pytest  # noqa: E402
 
 from app import db as db_mod  # noqa: E402
+from app import models  # noqa: E402,F401 - registers every table before create_all
 from app.config import get_settings  # noqa: E402
 from app.db import Base  # noqa: E402
 from app.providers import set_override  # noqa: E402

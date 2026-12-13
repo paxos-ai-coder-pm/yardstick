@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import finance
 from ..db import get_db
+from ..product_analytics import track
 from ..models import AuditLog, Experiment, ExperimentRun, FinancialScenario, Report
 from ..reports.builder import build
 from ..reports.export import EXPORTERS
@@ -201,6 +202,7 @@ def export_report(rid: int, format: str = Query("pdf", pattern="^(pdf|xlsx|csv|j
     fn, media = EXPORTERS[format]
     slug = re.sub(r"[^a-z0-9]+", "-", r.title.lower()).strip("-")[:60] or "report"
     db.add(AuditLog(action="report.export", entity="report", entity_id=r.id, details={"format": format}))
+    track(db, "report_exported", report_id=r.id, format=format)
     db.commit()
     return Response(fn(r.content), media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="yardstick-{r.id}-{slug}.{format}"'})
