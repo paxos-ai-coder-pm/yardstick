@@ -1,4 +1,4 @@
-"""Docker sandbox tests. Skipped when Docker isn't running."""
+"""Docker sandbox tests. Skipped when Docker with Linux containers isn't available."""
 
 import pytest
 
@@ -9,13 +9,13 @@ def docker_up() -> bool:
     try:
         import docker
 
-        docker.from_env().ping()
-        return True
+        # The sandbox image is Linux; Docker in Windows-container mode (as on GitHub's Windows runners) can't run it.
+        return docker.from_env().info().get("OSType") == "linux"
     except Exception:  # noqa: BLE001
         return False
 
 
-pytestmark = pytest.mark.skipif(not docker_up(), reason="Docker is not running")
+pytestmark = pytest.mark.skipif(not docker_up(), reason="Docker with Linux containers is not running")
 
 
 async def test_passing_code():

@@ -1,0 +1,20 @@
+task_key,name,description,category,difficulty,eval_method,eval_config,split,input_data,reference_answer,acceptance_criteria,expected_outcome,max_time_s,max_cost_usd
+SAMPLE-DA-01,Regional revenue,"Revenue is units x unit_price. What is the total revenue for the West region?
+
+region,product,units,unit_price
+West,Widget,120,2.50
+East,Widget,80,2.50
+West,Gadget,15,40.00
+South,Gadget,22,40.00
+West,Gizmo,9,110.00
+East,Gizmo,4,110.00
+
+Give the number only, without a currency sign. End with a line 'FINAL ANSWER: <answer>'.",data_analysis,beginner,numeric,"{""value"": 1890, ""tolerance"": 0.01}",dev,"region,product,units,unit_price
+West,Widget,120,2.50
+East,Widget,80,2.50
+West,Gadget,15,40.00
+South,Gadget,22,40.00
+West,Gizmo,9,110.00
+East,Gizmo,4,110.00",FINAL ANSWER: 1890,Within 0.01 of 1890.,Within 0.01 of 1890.,900,0.25
+SAMPLE-DA-02,Median order size,"Order sizes for one week were: 12, 7, 31, 7, 19, 24, 3, 15. What is the median order size? Give the number only. End with a line 'FINAL ANSWER: <answer>'.",data_analysis,intermediate,numeric,"{""value"": 13.5, ""tolerance"": 0.01}",holdout,,FINAL ANSWER: 13.5,Within 0.01 of 13.5.,Within 0.01 of 13.5.,900,0.25
+SAMPLE-MR-01,Compound interest,"$1,000 is invested at 5% interest compounded once a year. What is it worth after 3 years? Round to the cent and give the number only. End with a line 'FINAL ANSWER: <answer>'.",mathematical_reasoning,beginner,numeric,"{""value"": 1157.63, ""tolerance"": 0.01}",dev,,FINAL ANSWER: 1157.63,Within 0.01 of 1157.63.,Within 0.01 of 1157.63.,900,0.25

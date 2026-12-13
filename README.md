@@ -1,5 +1,7 @@
 # Yardstick
 
+[![CI](https://github.com/paxos-ai-coder-pm/yardstick/actions/workflows/ci.yml/badge.svg)](https://github.com/paxos-ai-coder-pm/yardstick/actions/workflows/ci.yml)
+
 Yardstick measures what AI models and agent teams actually deliver: how often they succeed, what each success costs, how long it takes and where it breaks. You run the same benchmark tasks through different configurations, such as one agent against an eight-agent team, and compare them with confidence intervals and a cost estimate shown before anything runs.
 
 It answers five questions:
@@ -10,37 +12,44 @@ It answers five questions:
 4. Where, when and why do agents fail?
 5. Can spend go down without losing quality?
 
-Phases 1 to 3 of 4 are done. See [Status](#status) for what works today.
+## Quick start
 
-## What's in Phase 1
+This gets you to the dashboard on demo data. It needs no API keys and spends nothing.
 
-- **Experiment builder.** Pick tasks, configurations (agent architecture plus model), repetitions, business constraints and metrics. Before you start, it estimates model calls, tokens, cost and time, and checks them against your budget caps.
-- **Agent architectures.** One, two, four and eight agents. The eight-agent team copies [9to5](../vikrants-dev-studio): a manager, an architect, two builders working in parallel, three checkers working in parallel, and a reviewer who writes the final answer.
-- **Live execution graph.** Watch each agent move through planning, executing, reviewing and done, with tokens, latency and cost per agent, over a WebSocket.
-- **Benchmark.** 30 original tasks across 12 categories. 25 are graded by code: exact match, numeric tolerance, JSON schema, SQL result sets, required facts, and unit tests run in a throwaway Docker container with no network. The other 5 use an LLM judge. 7 tasks are held out for validation.
-- **Comparison.** Success rate, quality, cost per successful task, P50/P95 latency, tokens, failure and retry rates per configuration, with 95% bootstrap confidence intervals, deltas against the baseline, constraint checks and a warning when there are fewer than 10 tasks per arm.
-- **Budget safety.** Caps per experiment ($2) and per month ($20), confirmation above $0.50, a ledger of every paid call, and a hard stop when a cap is reached. A paid model with no price can't run, because missing prices never count as zero.
-- **Demo mode.** 11 simulated experiments so every screen works without keys. Simulated data is labeled everywhere and never mixes with live results.
-- **Dashboard, playground, cost and evaluation views, settings.**
+You need **Git** and **Docker**:
 
-## What Phase 2 added
+- **Windows:** [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). Start it and wait until it says "Engine running" before you continue.
+- **Linux:** [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin (`docker compose version` should print a version). If `docker` commands fail with "permission denied", either put `sudo` in front of them or add yourself to the `docker` group (`sudo usermod -aG docker $USER`, then log out and back in).
 
-- **Failure analysis.** Every failed run gets one of the spec's 15 failure types, where it happened (agent and stage), the evidence it was classified from, a probable cause and a corrective action. Observed facts, the rule-based cause and an optional AI explanation are shown and stored separately. Agent communication failures are detected by grading each intermediate agent's output.
-- **Execution traces and replay.** A searchable list of every run, and a run page with a timeline, retry history, each agent's inputs and outputs, and playback on the agent graph. "Replay with changes" re-runs the task with a different architecture, model or inference settings as a new one-task experiment.
-- **Statistics.** Bootstrap 95% CIs on success, quality, cost per success and P50 latency. Each configuration is tested against the baseline with a paired permutation test (quality) and McNemar's exact test (success). Fewer than 10 shared tasks is reported as an insufficient sample, never as significant.
-- **ROI calculator and financial simulator.** Measured unit costs and editable assumptions give operating cost, savings, ROI, payback, break-even volume and TCO, compared with another configuration or with the manual process. It includes conservative, base and optimistic scenarios, four volume levels, a Monte Carlo simulation and a sensitivity analysis. Every figure is labeled measured, estimated or projected.
-- **Custom agent workflows.** A drag-and-drop editor in Agent Studio for agents and their connections. Parallel and sequential stages follow from the graph. Agents can be conditional and have their own prompt, model, retry limit and budget. Each save is a new version.
-- **Executive reports.** Thirteen sections built from stored results by fixed templates, exported as PDF, Excel, CSV and JSON, plus an Executive Summary page.
+Then, in PowerShell on Windows or a terminal on Linux:
 
-## What Phase 3 added
+```bash
+git clone https://github.com/paxos-ai-coder-pm/yardstick.git
+cd yardstick
+docker compose up --build
+```
 
-- **Optimization engine.** Set business constraints (minimum quality and success, maximum cost per success, P95 latency and execution time, a monthly spend limit, preferred providers, local-only) and an objective. Every measured configuration is checked against each constraint using confidence intervals, and the engine draws the Pareto frontier. It writes recommendations with the current and recommended configuration, measured evidence, expected cost, quality and latency impact, sample size, uncertainty, risks and a validation experiment. Projections are kept apart from evidence. If nothing meets the constraints, it says which constraints are limiting.
-- **Dynamic model routing.** A routed configuration sends each task to a configuration by difficulty. It runs and estimates like any other configuration, so a routing recommendation can be validated.
-- **Autonomous experiments.** Give a goal, constraints, a baseline and what to try. The loop measures the baseline and finds bottlenecks. It then changes one thing at a time and keeps a change only when the 95% CI clears the target. It stops on the goal, a hard spend limit, an iteration or time cap, no improvement, or your Stop. Finally it validates on holdout tasks and rolls back automatically if the result doesn't hold. Every accepted configuration is a version you can roll back to.
-- **Bottlenecks.** Per-agent shares of cost and time, the slowest stage and failure hotspots for any experiment.
-- **LoLo and 9to5 importers.** Read-only, from Integrations. Imported runs appear under the **Imported** data source with LoLo or 9to5 badges. Their cost shows as "subscription (not metered)", never $0.
+The first build downloads and builds everything and takes a few minutes. It's ready when the log shows `Application startup complete` from the API and `Ready` from the web app.
 
-## Providers
+Open **http://localhost:3000**. The dashboard shows 11 simulated experiments, labeled "Simulated" everywhere. Every page works on this data.
+
+To stop, press `Ctrl+C` in that terminal. `docker compose up` starts it again (without `--build` it starts in seconds). `docker compose down -v` removes it and its database.
+
+### If something goes wrong
+
+- **"port is already allocated"** (5432, 8000 or 3000): another program is using that port. Stop it, or stop a Postgres you already run, and try again.
+- **"Cannot connect to the Docker daemon"** or **"open //./pipe/dockerDesktopLinuxEngine"**: Docker isn't running. Start Docker Desktop (Windows) or `sudo systemctl start docker` (Linux).
+- **The page says it can't reach the Yardstick API:** the API is still starting or has stopped. Check the terminal for errors from the `api` service.
+
+## Live runs
+
+Live experiments call real models and are paid, except on LM Studio. To enable them, copy the settings template and add a key:
+
+```bash
+cp .env.example .env       # PowerShell: Copy-Item .env.example .env
+```
+
+Put your key after `DEEPSEEK_API_KEY=` in `.env`, then restart with `docker compose up`.
 
 | Provider | Used for | Needs |
 |---|---|---|
@@ -51,24 +60,53 @@ Phases 1 to 3 of 4 are done. See [Status](#status) for what works today.
 
 DeepSeek's prices are seeded at their peak rate from DeepSeek's pricing page (read 2026-12-12) and marked unverified, so estimates err high. Confirm them in Settings.
 
-## Run it with Docker
+Spending is capped at $2 per experiment and $20 per month, and anything estimated above $0.50 asks you first. Change the caps in Settings.
 
-You need Docker Desktop.
+To import LoLo or 9to5 history, set `LOLO_DIR` and `NINETOFIVE_DIR` in `.env` to their folders. Docker mounts them read-only.
 
-```bash
-cp .env.example .env        # then add DEEPSEEK_API_KEY if you have one
-docker compose up --build
-```
+## What it does
 
-Open http://localhost:3000. The API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
+**Measure**
 
-With no keys at all, the dashboard runs on demo data and live experiments need LM Studio.
+- **Experiment builder.** Pick tasks, configurations (agent architecture plus model), repetitions, business constraints and metrics. Before you start, it estimates model calls, tokens, cost and time, and checks them against your budget caps.
+- **Agent architectures.** One, two, four and eight agents, or your own graph from the drag-and-drop workflow editor. The eight-agent team copies 9to5: a manager, an architect, two builders working in parallel, three checkers working in parallel, and a reviewer who writes the final answer.
+- **Live execution graph.** Watch each agent move through planning, executing, reviewing and done, with tokens, latency and cost per agent.
+- **Benchmark.** 30 original tasks across 12 categories (also in [`datasets/`](datasets/)). 25 are graded by code: exact match, numeric tolerance, JSON schema, SQL result sets, required facts, and unit tests run in a throwaway Docker container with no network. The other 5 use an LLM judge. 7 tasks are held out for validation. Upload your own as CSV or JSON.
+- **Comparison and statistics.** Success rate, quality, cost per successful task, P50/P95 latency, tokens, failure and retry rates, with 95% bootstrap confidence intervals, a paired permutation test and McNemar's test against the baseline. Fewer than 10 shared tasks is reported as an insufficient sample, never as significant.
 
-Docker mounts `../loop_agent` and `../vikrants-dev-studio` read-only for the importers. Set `LOLO_DIR` or `NINETOFIVE_DIR` if they live elsewhere.
+**Understand**
 
-## Run it for development
+- **Failure analysis.** Every failed run gets one of 15 failure types, where it happened, the evidence, a probable cause and a corrective action. An optional AI explanation is stored and shown separately.
+- **Traces and replay.** Every run's timeline, retries, and each agent's inputs and outputs. "Replay with changes" re-runs a task with a different architecture, model or settings.
+- **Bottlenecks.** Per-agent shares of cost and time, the slowest stage and failure hotspots.
 
-### Windows (PowerShell or Git Bash)
+**Decide**
+
+- **ROI calculator and financial simulator.** Operating cost, savings, ROI, payback, break-even and TCO from measured unit costs and editable assumptions, with scenarios, a Monte Carlo simulation and a sensitivity analysis. Every figure is labeled measured, estimated or projected.
+- **Optimization engine.** Checks every measured configuration against your constraints using confidence intervals, draws the Pareto frontier, and writes recommendations with evidence, expected impact, uncertainty, risks and a validation experiment you can run with one click.
+- **Autonomous experiments.** Give a goal, constraints and a baseline. The loop changes one thing at a time, keeps a change only when the 95% CI clears the target, validates on holdout tasks and rolls back automatically if the result doesn't hold.
+- **Executive reports.** Thirteen sections built from stored results, exported as PDF, Excel, CSV or JSON.
+
+**Operate**
+
+- **Budget safety.** Per-experiment and monthly caps, confirmation above a threshold, a ledger of every paid call and a hard stop at the cap. A paid model with no price can't run, because missing prices never count as zero.
+- **LoLo and 9to5 importers.** Read-only. Imported runs appear under the **Imported** data source with their own badges, and their subscription cost is never shown as $0.
+- **Product analytics.** Usage events and the north-star, adoption and business-value metrics, in Settings.
+- **Demo mode.** Simulated data is labeled everywhere and never mixes with live or imported results.
+
+## Documentation
+
+- [Technical architecture](docs/architecture.md): system diagram, components, how an experiment runs, the security model and the multi-user auth design
+- [Entity relationship diagram](docs/erd.md)
+- [API reference](docs/api.md), also served live at http://127.0.0.1:8000/docs
+- [Sample datasets](datasets/) in the upload format
+- [`PROGRESS.md`](PROGRESS.md): plans, decisions, assumptions, known limitations and the exit check of each phase
+
+## Development setup
+
+Run Postgres in Docker and the API and web app on your machine, with reload on save. You need Git, Docker, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 20 or newer. uv installs Python 3.12 for you.
+
+The commands are the same on Windows (PowerShell) and Linux. From the repository folder:
 
 ```bash
 docker compose up -d postgres
@@ -77,28 +115,34 @@ cd api
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --port 8000 --reload
+```
 
-# in a second terminal
+In a second terminal, from the repository folder:
+
+```bash
 cd web
 npm install
 npm run dev
 ```
 
-### Linux
-
-The same commands work. If the code sandbox can't reach Docker, add your user to the `docker` group.
-
-You need Python 3.12 (`uv python install 3.12`), Node 20 or newer, and Docker for Postgres and the code sandbox.
+Open http://localhost:3000. The API reads `.env` from the repository folder if there is one.
 
 ## Tests
 
 ```bash
-cd api && uv run pytest              # 90 tests; the sandbox tests skip if Docker isn't running
-cd web && npx playwright test e2e/demo.spec.ts   # needs the API and web app running
-cd web && npx playwright test e2e/workflow.spec.ts   # runs a real experiment on the default provider
-cd web && npx playwright test e2e/phase2.spec.ts     # needs a finished live experiment; see PROGRESS.md
-cd web && npx playwright test e2e/phase3.spec.ts     # imports, steps 10-15 and an autonomous run (paid, capped)
+cd api
+uv run pytest                 # unit and integration tests; the sandbox tests skip without Docker
+uv run pytest -m perf -s      # response times on about 6,300 runs
+
+cd web                        # these need the app running (docker compose up, or the dev servers)
+npx playwright install chromium
+npx playwright test e2e/demo.spec.ts e2e/perf.spec.ts   # demo data, no keys, free
+npx playwright test e2e/workflow.spec.ts   # paid: runs a real experiment on the default provider
+npx playwright test e2e/phase2.spec.ts     # paid: needs a finished live experiment; see PROGRESS.md
+npx playwright test e2e/phase3.spec.ts     # paid: imports, steps 10-15 and an autonomous run (capped)
 ```
+
+CI runs on every push: backend tests, migrations on Postgres, performance tests, dependency audits, lint, typecheck and build, the full Docker Compose stack with the free browser tests, and the backend tests and web build on Windows. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## How it fits together
 
@@ -107,23 +151,23 @@ web (Next.js 16, shadcn/ui, ECharts, React Flow)
   │  REST + WebSocket
   ▼
 api (FastAPI)
-  ├─ routers ─ experiments, playground, catalog, dashboard, settings,
-  │            analysis (traces, failures, replay), finance (ROI, reports)
+  ├─ routers ─ experiments, playground, catalog, dashboard, analysis,
+  │            finance, optimize, integrations, product analytics
   ├─ worker  ─ asyncio loop claiming rows from the jobs table
   │    └─ executor ─ runs × agent runner ─ provider adapters (DeepSeek, Anthropic, LM Studio, …)
   │                 └─ evaluation ─ graders, Docker sandbox, embeddings, judge
-  └─ Postgres ─ experiments, runs, traces, evaluations, prices, budget ledger, jobs
+  └─ Postgres ─ experiments, runs, traces, evaluations, prices, budget ledger, jobs, events
 ```
 
-There is no Celery or Redis. Background work lives in a `jobs` table, and runs interrupted by a restart resume where they stopped.
+There is no Celery or Redis. Background work lives in a `jobs` table, and runs interrupted by a restart resume where they stopped. Details are in the [architecture document](docs/architecture.md).
 
 ## Status
 
 | Phase | Scope | State |
 |---|---|---|
-| 1 | Functional MVP | Done. See `PROGRESS.md` for the exit check. |
-| 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Done. See `PROGRESS.md` for the exit check. |
-| 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Done. See `PROGRESS.md` for the exit check. |
-| 4 | CI, full test suite, hardening, docs | Not started |
+| 1 | Functional MVP | Done |
+| 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Done |
+| 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Done |
+| 4 | CI, full test suite, performance, security, product analytics, docs | In progress |
 
-Navigation items for later phases open a page that says what's coming, rather than a dead link.
+Each phase's exit check is in [`PROGRESS.md`](PROGRESS.md). Yardstick runs as one local user; multi-user sign-in is designed in the architecture document but not built.
