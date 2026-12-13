@@ -74,7 +74,7 @@ You need Python 3.12 (`uv python install 3.12`), Node 20 or newer, and Docker fo
 ## Tests
 
 ```bash
-cd api && uv run pytest              # 58 tests; the sandbox tests skip if Docker isn't running
+cd api && uv run pytest              # 59 tests; the sandbox tests skip if Docker isn't running
 cd web && npx playwright test e2e/demo.spec.ts   # needs the API and web app running
 cd web && npx playwright test e2e/workflow.spec.ts   # runs a real experiment on the default provider
 ```
@@ -99,7 +99,7 @@ There is no Celery or Redis. Background work lives in a `jobs` table, and runs i
 
 | Phase | Scope | State |
 |---|---|---|
-| 1 | Functional MVP | Built. See `PROGRESS.md` for the exit check. |
+| 1 | Functional MVP | Done. See `PROGRESS.md` for the exit check. |
 | 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Not started |
 | 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Not started |
 | 4 | CI, full test suite, hardening, docs | Not started |

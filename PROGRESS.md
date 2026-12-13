@@ -1,6 +1,6 @@
 # Yardstick progress
 
-Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 1, functional MVP**.
+Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 1 complete (2026-12-12).** Next: Phase 2, advanced analytics.
 
 ## Environment (checked 2026-12-12)
 
@@ -8,7 +8,7 @@ Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 1, 
 - Docker 29.4.2 with Compose v5. Docker Desktop had to be started at session start.
 - Node 24, npm 12. Python 3.14 system-wide; Python 3.12.13 through uv, matching the Docker image.
 - LM Studio server on port 1234 with gemma-3-4b, gemma-4-e4b, gpt-oss-20b and the nomic embedding model.
-- No `ANTHROPIC_API_KEY`. DeepSeek became the live default at the user's request; `DEEPSEEK_API_KEY` was not yet set at the time of writing.
+- No `ANTHROPIC_API_KEY`. DeepSeek became the live default at the user's request; `DEEPSEEK_API_KEY` is set in `.env`.
 - Memory is the main constraint. With LM Studio holding a model, Docker and a separate Supabase stack running, Claude Code's memory guard killed the dev servers once. The production web build (`node .next/standalone/server.js`) uses far less memory than `next dev`.
 
 ## Phase 1 exit check
@@ -17,13 +17,32 @@ Exit criteria: steps 1 to 9 of the success workflow pass in the running app, in 
 
 | Check | Result |
 |---|---|
-| Backend tests (`uv run pytest`) | 58 passed, including Docker sandbox tests |
+| Backend tests (`uv run pytest`) | 59 passed, including Docker sandbox tests |
 | Frontend typecheck, production build | Pass |
 | Lint | 0 errors, 116 warnings (see technical debt) |
 | Demo-mode browser tests (`e2e/demo.spec.ts`) | 3 passed: dashboard and filters, every nav page loads, demo comparison |
-| Live run through the API on LM Studio | Passed: 1 vs 8 agents on gemma-3-4b, 2 tasks, all 4 runs succeeded, traces and grades recorded |
-| Live steps 1-9 through the UI (`e2e/workflow.spec.ts`) on DeepSeek | **Pending: needs `DEEPSEEK_API_KEY`** |
-| `docker compose up --build` from scratch | **Pending** |
+| Live steps 1-9 through the UI (`e2e/workflow.spec.ts`) on DeepSeek | Passed, twice in a row against local servers and once against Docker |
+| Live run on LM Studio (through the API) | Passed: 1 vs 8 agents on gemma-3-4b, all 4 runs succeeded |
+| `docker compose up --build` on fresh volumes | Passed: migrations, seeding, web, API, DeepSeek key, and the code sandbox through the Docker socket |
+
+Total DeepSeek spend for all Phase 1 testing: about $0.03.
+
+### What the exit check showed
+
+On one task (MR-02), single agent vs the eight-agent 9to5 roster on `deepseek-flash`:
+
+| Configuration | Result | Time | Tokens | Cost |
+|---|---|---|---|---|
+| Single agent | pass | 1.4 s | 383 | $0.0003 |
+| Eight agents | pass | 17.6 s | 8,547 | $0.0081 |
+
+One task is far too few to conclude anything (the UI flags it as an insufficient sample); it only proves the pipeline works end to end.
+
+### Bugs the live check found and fixed
+
+- `deepseek-flash` spends output tokens on hidden reasoning. With a 400-token limit the three checkers returned empty replies, reported as a misleading "dependency failure". Empty replies that hit the limit now report `incomplete_task` with the reasoning-token count, the failing agent's own failure type is kept, and hosted runs default to 2,000 tokens per call.
+- A fast hosted run could finish before the experiment page connected, leaving the live view blank. The page now stays connected for live experiments and catches up from the server's snapshot.
+- Form labels in the builder weren't tied to their inputs (an accessibility bug). They now wrap their controls.
 
 ## Completed
 
@@ -42,8 +61,7 @@ Exit criteria: steps 1 to 9 of the success workflow pass in the running app, in 
 
 ## Pending
 
-- Run `e2e/workflow.spec.ts` on DeepSeek once the key is in `.env`.
-- Verify `docker compose up --build` from a clean state.
+Nothing for Phase 1. Phase 2 starts from `kickoff-phase-2.txt`.
 
 ## Architectural decisions
 
@@ -71,6 +89,7 @@ Exit criteria: steps 1 to 9 of the success workflow pass in the running app, in 
 - 11 `react-hooks/set-state-in-effect` warnings, mostly loading and default-value state in effects.
 - The dashboard loads all matching runs into Python to compute metrics. Fine for thousands of runs; would need SQL aggregation for much more.
 - The in-memory rate limiter resets on restart and is per process.
+- The live-event snapshot is in memory, so a page opened after an API restart shows past runs from the database but not their event log.
 - `starlette.testclient` deprecation warning about `httpx`.
 
 ## Known limitations
