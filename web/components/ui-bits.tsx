@@ -148,6 +148,17 @@ export function NativeSelect(props: React.SelectHTMLAttributes<HTMLSelectElement
 }
 
 export function Field({ label, hint, children, htmlFor }: { label: string; hint?: string; children: React.ReactNode; htmlFor?: string }) {
+  // Without an id to point at, the label wraps its control so the two stay associated.
+  if (!htmlFor)
+    return (
+      <div className="flex flex-col gap-1">
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-muted-foreground">{label}</span>
+          {children}
+        </label>
+        {hint && <p className="text-[11px] text-muted-foreground/80">{hint}</p>}
+      </div>
+    );
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={htmlFor} className="text-xs font-medium text-muted-foreground">{label}</label>

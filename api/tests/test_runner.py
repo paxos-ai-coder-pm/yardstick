@@ -80,3 +80,16 @@ def test_builtin_specs_are_valid_and_custom_validation_catches_errors():
                                            ("FINAL ANSWER: 1\nmore\nfinal answer: 2", "2")])
 def test_extract_final_answer(text, expected):
     assert extract_final_answer(text) == expected
+
+
+async def test_reasoning_that_hits_the_limit_is_reported_as_incomplete():
+    from app.providers.base import Completion
+
+    class Truncating:
+        async def complete(self, req):
+            return Completion(text="", input_tokens=10, output_tokens=req.max_tokens, latency_ms=1, model=req.model,
+                              reasoning_tokens=req.max_tokens, raw={"finish_reason": "length"})
+
+    r = await run_architecture(BUILTINS["single"][1], "t", Truncating(), "m", max_tokens=400)
+    assert r.status == "failed" and r.failure_type == "incomplete_task"
+    assert "400-token output limit" in r.error and "hidden reasoning" in r.error

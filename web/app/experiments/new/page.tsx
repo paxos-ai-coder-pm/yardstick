@@ -66,6 +66,8 @@ export default function NewExperimentPage() {
     if (!configs || !mode || arms.length) return;
     const by = Object.fromEntries(configs.filter((c) => c.builtin).map((c) => [c.architecture, c.id]));
     const model = mode.default_model ?? providerModels(liveProvider)[0] ?? "";
+    // Hosted models like deepseek-flash spend output tokens on hidden reasoning first, so they need headroom.
+    setMaxTokens(liveProvider === "lmstudio" ? 400 : 2000);
     setArms([
       { agent_configuration_id: by.single, provider_key: liveProvider, model_id: model, is_baseline: true },
       { agent_configuration_id: by.eight, provider_key: liveProvider, model_id: model, is_baseline: false },
@@ -299,7 +301,7 @@ export default function NewExperimentPage() {
               <Field label="Max spend ($)" hint="Blank uses the experiment cap from Settings."><input type="number" min={0} step="0.1" className={inputCls} value={maxCost} onChange={(e) => setMaxCost(e.target.value)} placeholder="Cap" /></Field>
               <Field label="Max time per run (s)"><input type="number" min={30} className={inputCls} value={maxTime} onChange={(e) => setMaxTime(+e.target.value)} /></Field>
               <Field label="Temperature"><input type="number" min={0} max={2} step="0.1" className={inputCls} value={temperature} onChange={(e) => setTemperature(+e.target.value)} /></Field>
-              <Field label="Max tokens per agent call"><input type="number" min={16} max={8192} className={inputCls} value={maxTokens} onChange={(e) => setMaxTokens(+e.target.value)} /></Field>
+              <Field label="Max tokens per agent call" hint="Reasoning models use part of this before answering."><input type="number" min={16} max={8192} className={inputCls} value={maxTokens} onChange={(e) => setMaxTokens(+e.target.value)} /></Field>
               <Field label="Quality threshold" hint="0 to 1."><input type="number" min={0} max={1} step="0.05" className={inputCls} value={qualityThreshold} onChange={(e) => setQualityThreshold(+e.target.value)} /></Field>
               <div className="flex flex-col justify-center gap-2 text-sm">
                 <label className="flex items-center gap-2"><input type="checkbox" className="accent-[var(--primary)]" checked={randomize} onChange={(e) => setRandomize(e.target.checked)} /> Randomize order</label>

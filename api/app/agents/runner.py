@@ -169,7 +169,14 @@ async def run_architecture(
                 cost = cost_fn(role_model, c.input_tokens, c.output_tokens) if cost_fn else 0.0
                 step.cost_usd = None if (cost is None or step.cost_usd is None) else step.cost_usd + cost
                 if not c.text.strip():
-                    step.status, step.failure_type, step.error = "failed", "incomplete_task", "Empty response"
+                    step.status, step.failure_type = "failed", "incomplete_task"
+                    limit = role.get("max_tokens", max_tokens)
+                    if (c.raw or {}).get("finish_reason") == "length":
+                        step.error = (f"Hit the {limit}-token output limit before writing an answer"
+                                      + (f" ({c.reasoning_tokens} tokens went to hidden reasoning)" if c.reasoning_tokens else "")
+                                      + ". Raise max tokens per agent call.")
+                    else:
+                        step.error = "Empty response"
                 break
             except ProviderError as e:
                 if e.retryable and attempt <= max_retries:
@@ -214,10 +221,9 @@ async def run_architecture(
             if failed:
                 f = failed[0]
                 result.status = "failed"
-                result.failure_type = f.failure_type if len(spec["roles"]) == 1 else (
-                    f.failure_type if f.failure_type in ("timeout", "rate_limit", "api_error", "context_overflow", "infinite_loop")
-                    else "dependency_failure"
-                )
+                # The failing agent's own failure type. "dependency_failure" is reserved for an agent that
+                # couldn't run because one it depends on failed, which stopping the run here prevents.
+                result.failure_type = f.failure_type
                 result.error = f"{titles[f.role]}: {f.error}"
                 break
     except BudgetExhausted as e:

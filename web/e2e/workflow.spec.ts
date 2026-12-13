@@ -17,7 +17,7 @@ test("steps 1-9: build, run, watch and compare a live experiment", async ({ page
 
   // 3. Select a benchmark dataset.
   await page.goto("/experiments/new");
-  await expect(page.getByLabel("Dataset", { exact: false }).first()).toContainText("Yardstick Core Benchmark");
+  await expect(page.locator("label").filter({ hasText: /^Dataset/ }).locator("select")).toContainText("Yardstick Core Benchmark");
   // Keep the live run short: one deterministic task.
   for (const key of ["LOG-02", "PM-01"]) await page.locator("label", { hasText: key }).getByRole("checkbox").uncheck();
   await expect(page.getByText("1 tasks selected.")).toBeVisible();
@@ -34,16 +34,17 @@ test("steps 1-9: build, run, watch and compare a live experiment", async ({ page
   await expect(page.getByRole("checkbox", { name: "Cost per successful task" })).toBeChecked();
 
   // 7. Execute a controlled experiment.
-  await page.getByLabel("Name").fill(`E2E single vs eight ${Date.now()}`);
+  await page.getByLabel("Name", { exact: true }).fill(`E2E single vs eight ${Date.now()}`);
   await page.getByLabel("Business hypothesis").fill("Eight agents match one agent on an easy task at higher latency.");
   await expect(page.getByText("Within budget")).toBeVisible();
   await page.getByRole("button", { name: "Create and start" }).click();
   await page.waitForURL(/\/experiments\/\d+$/);
 
   // 8. Monitor agent execution in real time.
-  await expect(page.getByText(/Started MR-02/)).toBeVisible({ timeout: 120_000 });
+  // Hosted runs can finish in a second or two, so the page must show them even if it connects late.
+  await expect(page.getByText(/Started MR-02/).first()).toBeVisible({ timeout: 120_000 });
   await expect(page.locator(".react-flow__node")).not.toHaveCount(0);
-  await expect(page.getByText(/(Executing|Planning|Reviewing)/).first()).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/^(Executing|Planning|Reviewing|Completed)$/).first()).toBeVisible({ timeout: 120_000 });
   await page.screenshot({ path: "e2e-live.png" });
 
   // 9. Compare cost, quality, reliability and latency.
@@ -53,6 +54,7 @@ test("steps 1-9: build, run, watch and compare a live experiment", async ({ page
   await expect(table.getByText("Single agent")).toBeVisible();
   await expect(table.getByText("Eight agents")).toBeVisible();
   await expect(table.getByText("baseline", { exact: true })).toBeVisible();
-  await expect(table.getByText(/P95/).or(page.getByText("Cost / success"))).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: "Cost / success" })).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: "P50 / P95" })).toBeVisible();
   await page.screenshot({ path: "e2e-compare.png", fullPage: true });
 });

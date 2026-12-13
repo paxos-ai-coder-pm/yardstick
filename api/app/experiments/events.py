@@ -39,6 +39,7 @@ def _apply(experiment_id: int, event: dict) -> None:
         run["agents"][event["agent"]] = {k: v for k, v in event.items() if k not in ("type", "run_id")}
     elif event["type"] == "run_finished":
         run["status"] = event.get("status")
+        run["result"] = {k: event.get(k) for k in ("success", "failure_type", "latency_ms", "cost_usd")}
         # Keep only the most recent finished runs in the snapshot.
         finished = [k for k, v in snap["runs"].items() if v.get("status") != "running"]
         for k in finished[:-8]:

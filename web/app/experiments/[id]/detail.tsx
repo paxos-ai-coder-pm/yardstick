@@ -28,7 +28,8 @@ export function ExperimentDetail({ id }: { id: number }) {
   const [inspect, setInspect] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const live = useLiveEvents(id, isActive, () => { exp.refresh(); runs.refresh(); cmp.refresh(); });
+  // Stay connected for any live experiment, so a run that finished before this page loaded still shows up.
+  const live = useLiveEvents(id, exp.data?.data_source === "live", () => { exp.refresh(); runs.refresh(); cmp.refresh(); });
 
   useEffect(() => {
     if (!isActive) return;
@@ -163,9 +164,15 @@ function useLiveEvents(id: number, active: boolean, onRunFinished: () => void) {
       ws.onmessage = (m) => {
         const ev = JSON.parse(m.data);
         if (ev.type === "snapshot") {
-          for (const [rid, r] of Object.entries<any>(ev.runs ?? {})) {
-            if (r.status === "running") runs[+rid] = { runId: +rid, arm: r.arm, task: r.task, agents: r.agents, status: "running" };
+          // Catch up on runs that started (or finished) before this page connected.
+          const entries = Object.entries<any>(ev.runs ?? {}).sort(([a], [b]) => +a - +b);
+          for (const [rid, r] of entries) {
+            runs[+rid] = { runId: +rid, arm: r.arm, task: r.task, agents: r.agents ?? {}, status: r.status };
+            push(`Started ${r.task} on ${r.arm}`);
+            if (r.status !== "running") push(`Run ${rid} ${r.status}${r.result?.failure_type ? ` (${label(r.result.failure_type)})` : ""} · ${secs(r.result?.latency_ms)}`, r.result?.success ? "success" : "danger");
           }
+          const latest = entries.find(([, r]) => r.status === "running") ?? entries[entries.length - 1];
+          if (latest) setCurrent({ ...runs[+latest[0]] });
           return;
         }
         if (ev.type === "run_started") {
