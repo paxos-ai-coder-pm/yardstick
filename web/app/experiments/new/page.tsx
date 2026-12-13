@@ -3,13 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, CheckCircle2, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EstimateView } from "@/components/estimate-view";
 import { ErrorNote, Field, NativeSelect, PageHeader, Panel, Pill, inputCls } from "@/components/ui-bits";
-import { api, ApiError, post, type Estimate } from "@/lib/api";
-import { duration, label, num, usd } from "@/lib/format";
+import { ApiError, post, type Estimate } from "@/lib/api";
+import { label, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
 
@@ -65,7 +65,7 @@ export default function NewExperimentPage() {
   useEffect(() => {
     if (!configs || !mode || arms.length) return;
     const by = Object.fromEntries(configs.filter((c) => c.builtin).map((c) => [c.architecture, c.id]));
-    const model = liveProvider === "lmstudio" ? mode.default_local_model : providerModels(liveProvider)[0] ?? "";
+    const model = mode.default_model ?? providerModels(liveProvider)[0] ?? "";
     setArms([
       { agent_configuration_id: by.single, provider_key: liveProvider, model_id: model, is_baseline: true },
       { agent_configuration_id: by.eight, provider_key: liveProvider, model_id: model, is_baseline: false },

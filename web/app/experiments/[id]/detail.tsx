@@ -146,7 +146,9 @@ function useLiveEvents(id: number, active: boolean, onRunFinished: () => void) {
   const [log, setLog] = useState<{ t: number; text: string; tone?: string }[]>([]);
   const [edges, setEdges] = useState<Set<string>>(new Set());
   const cb = useRef(onRunFinished);
-  cb.current = onRunFinished;
+  useEffect(() => {
+    cb.current = onRunFinished;
+  }, [onRunFinished]);
 
   useEffect(() => {
     if (!active) return;

@@ -1,0 +1,107 @@
+# Yardstick
+
+Yardstick measures what AI models and agent teams actually deliver: how often they succeed, what each success costs, how long it takes and where it breaks. You run the same benchmark tasks through different configurations, such as one agent against an eight-agent team, and compare them with confidence intervals and a cost estimate shown before anything runs.
+
+It answers five questions:
+
+1. Which model gives the best results for a given kind of task?
+2. Does an eight-agent architecture beat a single agent?
+3. What does each successfully completed task cost?
+4. Where, when and why do agents fail?
+5. Can spend go down without losing quality?
+
+This repository is Phase 1 of 4. See [Status](#status) for what works today.
+
+## What's in Phase 1
+
+- **Experiment builder.** Pick tasks, configurations (agent architecture plus model), repetitions, business constraints and metrics. Before you start, it estimates model calls, tokens, cost and time, and checks them against your budget caps.
+- **Agent architectures.** One, two, four and eight agents. The eight-agent team copies [9to5](../vikrants-dev-studio): a manager, an architect, two builders working in parallel, three checkers working in parallel, and a reviewer who writes the final answer.
+- **Live execution graph.** Watch each agent move through planning, executing, reviewing and done, with tokens, latency and cost per agent, over a WebSocket.
+- **Benchmark.** 30 original tasks across 12 categories. 25 are graded by code: exact match, numeric tolerance, JSON schema, SQL result sets, required facts, and unit tests run in a throwaway Docker container with no network. The other 5 use an LLM judge. 7 tasks are held out for validation.
+- **Comparison.** Success rate, quality, cost per successful task, P50/P95 latency, tokens, failure and retry rates per configuration, with 95% bootstrap confidence intervals, deltas against the baseline, constraint checks and a warning when there are fewer than 10 tasks per arm.
+- **Budget safety.** Caps per experiment ($2) and per month ($20), confirmation above $0.50, a ledger of every paid call, and a hard stop when a cap is reached. A paid model with no price can't run, because missing prices never count as zero.
+- **Demo mode.** 11 simulated experiments so every screen works without keys. Simulated data is labeled everywhere and never mixes with live results.
+- **Dashboard, playground, cost and evaluation views, settings.**
+
+## Providers
+
+| Provider | Used for | Needs |
+|---|---|---|
+| DeepSeek | Default for live runs. `deepseek-flash` is tested, `deepseek-v4-pro` judges. | `DEEPSEEK_API_KEY` |
+| Anthropic | Live runs when there's no DeepSeek key | `ANTHROPIC_API_KEY` and a price entered in Settings |
+| LM Studio | Free local fallback, and local embeddings | LM Studio's server on port 1234 |
+| OpenAI, Gemini, any OpenAI-compatible endpoint | Available in the builder and playground | Their key, or a URL in Settings |
+
+DeepSeek's prices are seeded at their peak rate from DeepSeek's pricing page (read 2026-12-12) and marked unverified, so estimates err high. Confirm them in Settings.
+
+## Run it with Docker
+
+You need Docker Desktop.
+
+```bash
+cp .env.example .env        # then add DEEPSEEK_API_KEY if you have one
+docker compose up --build
+```
+
+Open http://localhost:3000. The API is at http://localhost:8000 and its interactive docs are at http://localhost:8000/docs.
+
+With no keys at all, the dashboard runs on demo data and live experiments need LM Studio.
+
+## Run it for development
+
+### Windows (PowerShell or Git Bash)
+
+```bash
+docker compose up -d postgres
+
+cd api
+uv sync
+uv run alembic upgrade head
+uv run uvicorn app.main:app --port 8000 --reload
+
+# in a second terminal
+cd web
+npm install
+npm run dev
+```
+
+### Linux
+
+The same commands work. If the code sandbox can't reach Docker, add your user to the `docker` group.
+
+You need Python 3.12 (`uv python install 3.12`), Node 20 or newer, and Docker for Postgres and the code sandbox.
+
+## Tests
+
+```bash
+cd api && uv run pytest              # 58 tests; the sandbox tests skip if Docker isn't running
+cd web && npx playwright test e2e/demo.spec.ts   # needs the API and web app running
+cd web && npx playwright test e2e/workflow.spec.ts   # runs a real experiment on the default provider
+```
+
+## How it fits together
+
+```
+web (Next.js 16, shadcn/ui, ECharts, React Flow)
+  │  REST + WebSocket
+  ▼
+api (FastAPI)
+  ├─ routers ─ experiments, playground, catalog, dashboard, settings
+  ├─ worker  ─ asyncio loop claiming rows from the jobs table
+  │    └─ executor ─ runs × agent runner ─ provider adapters (DeepSeek, Anthropic, LM Studio, …)
+  │                 └─ evaluation ─ graders, Docker sandbox, embeddings, judge
+  └─ Postgres ─ experiments, runs, traces, evaluations, prices, budget ledger, jobs
+```
+
+There is no Celery or Redis. Background work lives in a `jobs` table, and runs interrupted by a restart resume where they stopped.
+
+## Status
+
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Functional MVP | Built. See `PROGRESS.md` for the exit check. |
+| 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Not started |
+| 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Not started |
+| 4 | CI, full test suite, hardening, docs | Not started |
+
+Navigation items for later phases open a page that says what's coming, rather than a dead link.

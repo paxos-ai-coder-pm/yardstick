@@ -53,7 +53,7 @@ function Providers() {
   }
 
   return (
-    <Panel title="AI providers" subtitle="Yardstick uses Anthropic when its key is set, and LM Studio otherwise."
+    <Panel title="AI providers" subtitle="Live runs use DeepSeek when its key is set, then Anthropic, then LM Studio."
       actions={<Button size="sm" variant="ghost" onClick={refresh}><RefreshCw /> Check again</Button>}>
       <ErrorNote error={error} />
       {loading && !data ? <Loading label="Checking providers" /> : (
@@ -135,7 +135,7 @@ function PricingPanel() {
   const prices = useApi<any[]>("/api/pricing");
   const models = useApi<any[]>("/api/models").data;
   const paid = (models ?? []).filter((m) => !m.is_local && m.kind === "llm");
-  const [form, setForm] = useState({ provider_key: "anthropic", model_id: "", input_per_mtok: "", output_per_mtok: "", verified: false, source_note: "" });
+  const [form, setForm] = useState({ provider_key: "deepseek", model_id: "", input_per_mtok: "", output_per_mtok: "", verified: false, source_note: "" });
   async function save() {
     try {
       await post("/api/pricing", { ...form, input_per_mtok: +form.input_per_mtok, output_per_mtok: +form.output_per_mtok, source_note: form.source_note || "Entered by user" });
@@ -150,7 +150,7 @@ function PricingPanel() {
       <div className="grid gap-2 sm:grid-cols-2">
         <Field label="Provider">
           <NativeSelect value={form.provider_key} onChange={(e) => setForm({ ...form, provider_key: e.target.value })}>
-            {["anthropic", "openai", "gemini"].map((p) => <option key={p}>{p}</option>)}
+            {["deepseek", "anthropic", "openai", "gemini"].map((p) => <option key={p}>{p}</option>)}
           </NativeSelect>
         </Field>
         <Field label="Model ID">
@@ -178,7 +178,7 @@ function PricingPanel() {
               ))}
             </tbody>
           </table>
-        ) : <p className="text-xs text-muted-foreground">No prices entered. That's fine while you only run local models.</p>}
+        ) : <p className="text-xs text-muted-foreground">No prices entered. That&apos;s fine while you only run local models.</p>}
       </div>
     </Panel>
   );

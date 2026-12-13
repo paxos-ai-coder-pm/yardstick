@@ -4,12 +4,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     database_url: str = "postgresql+psycopg://yardstick:yardstick@localhost:5432/yardstick"
 
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    deepseek_base_url: str = "https://api.deepseek.com"
+    # DeepSeek defaults: a cheap model under test, and a different, stronger model as judge.
+    default_deepseek_model: str = "deepseek-flash"
+    default_deepseek_judge: str = "deepseek-v4-pro"
     lmstudio_base_url: str = "http://localhost:1234/v1"
 
     # Default live models. LM Studio is used when no Anthropic key is set.

@@ -63,7 +63,7 @@ class OpenAICompatibleProvider:
             text=text,
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),
-            cached_input_tokens=int(prompt_details.get("cached_tokens") or 0),
+            cached_input_tokens=int(prompt_details.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or 0),
             reasoning_tokens=int(details.get("reasoning_tokens") or 0),
             latency_ms=latency,
             model=data.get("model") or req.model,

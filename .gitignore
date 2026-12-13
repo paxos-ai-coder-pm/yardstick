@@ -14,3 +14,5 @@ playwright-report/
 *.log
 api/.env
 web/scripts/*.png
+web/e2e-*.png
+web/test-results/

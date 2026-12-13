@@ -150,3 +150,35 @@ async def test_restart_resumes_without_rerunning_finished_runs(client):
     with session_scope() as s:
         statuses = [r.status for r in s.query(ExperimentRun).filter_by(experiment_id=exp["id"])]
     assert "running" not in statuses and "pending" not in statuses
+
+
+async def test_deepseek_is_default_with_seeded_price_and_independent_judge(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "deepseek_api_key", "test-key")
+    calls = []
+    set_override("deepseek", MockProvider(lambda req: calls.append(req.model) or (
+        '{"scores": {"correctness": 5, "completeness": 5, "relevance": 5, "coherence": 5, '
+        '"instruction_adherence": 5, "factual_consistency": 5, "hallucination": 5}, '
+        '"passes_acceptance": true, "reason": "ok"}' if "grade an AI" in req.system_prompt
+        else "Answer.\nFINAL ANSWER: Buy")))
+    try:
+        mode = client.get("/api/mode").json()
+        assert mode["default_provider"] == "deepseek" and mode["default_model"] == "deepseek-flash"
+        tasks, cfgs = ids(client)
+        b = body(tasks, cfgs, "deepseek", "deepseek-flash", repetitions=1, task_ids=[tasks["BD-01"]])
+        exp = client.post("/api/experiments", json=b).json()
+        est = exp["estimate"]
+        assert est["judge"] == {"provider_key": "deepseek", "model_id": "deepseek-v4-pro"}
+        assert est["judge_confidence"] == "independent"
+        assert 0 < est["cost_usd"] < 0.5 and est["decision"] == "ok"
+        assert est["arms"][0]["price_verified"] is False  # seeded prices are marked unverified
+        client.post(f"/api/experiments/{exp['id']}/start", json={})
+        await execute_experiment(exp["id"])
+        e = client.get(f"/api/experiments/{exp['id']}").json()
+        assert e["status"] == "completed" and e["spent_usd"] > 0
+        run = client.get(f"/api/experiments/{exp['id']}/runs").json()[0]
+        assert run["grading_confidence"] == "judge_independent" and run["cost_usd"] > 0
+        assert "deepseek-v4-pro" in calls  # the judge is a different model from the one under test
+    finally:
+        set_override("deepseek", None)

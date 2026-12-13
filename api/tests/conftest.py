@@ -7,6 +7,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["WORKER_ENABLED"] = "false"
 os.environ["SEED_DEMO_DATA"] = "false"
 os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["DEEPSEEK_API_KEY"] = ""  # never call real paid APIs from tests
 
 import pytest  # noqa: E402
 

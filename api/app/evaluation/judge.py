@@ -1,7 +1,8 @@
 """LLM-as-a-judge.
 
 Rules from the spec:
-- With an Anthropic key, the judge is a different model from the one under test.
+- With a hosted provider (DeepSeek or Anthropic), the judge is a different model from the
+  one under test.
 - With LM Studio only, the judge is gpt-oss-20b; its scores are "local judge, low
   confidence" and are left out of headline metrics.
 - If judge and model under test are the same, scores are "self-judged, low confidence".
@@ -41,7 +42,9 @@ JUDGE_SYSTEM = (
 def confidence_label(judge_provider: str, judge_model: str, tested_model: str) -> str:
     if judge_model == tested_model:
         return "self_judged"
-    if judge_provider == "anthropic":
+    if judge_provider not in ("lmstudio", "custom", "mock"):
+        # A different hosted model. If it's from the same provider as the model under test,
+        # the details say so, because shared training can bias a judge.
         return "judge_independent"
     return "judge_low_confidence"
 

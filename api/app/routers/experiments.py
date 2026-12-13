@@ -79,6 +79,11 @@ class ExperimentBody(BaseModel):
 
 def pick_judge(db: Session, body: ExperimentBody, tested: set[str]) -> dict | None:
     s = get_settings()
+    if s.deepseek_api_key:
+        judge = body.judge_model or s.default_deepseek_judge
+        if judge in tested:  # never let a model grade itself when another is available
+            judge = next((m for m in (s.default_deepseek_judge, s.default_deepseek_model) if m not in tested), judge)
+        return {"provider_key": "deepseek", "model_id": judge}
     if s.anthropic_api_key:
         if body.judge_model:
             return {"provider_key": "anthropic", "model_id": body.judge_model}
@@ -131,7 +136,7 @@ def _estimate(db: Session, body: ExperimentBody, arms, tasks, judge, spent: floa
     est["runs"] = len(tasks) * body.repetitions * len(arms)
     est["judge"] = judge
     est["judge_confidence"] = None if not judge else (
-        "independent" if judge["provider_key"] == "anthropic" else "local judge, low confidence")
+        "local judge, low confidence" if judge["provider_key"] in ("lmstudio", "custom") else "independent")
     return est
 
 

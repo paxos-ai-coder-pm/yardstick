@@ -17,12 +17,14 @@ __all__ = [
     "lmstudio",
     "PROVIDER_CATALOG",
     "set_override",
+    "default_live",
 ]
 
 # Providers Yardstick knows about. Gemini goes through Google's OpenAI-compatible
 # endpoint, so it shares the OpenAI-compatible adapter.
 PROVIDER_CATALOG = [
     {"key": "lmstudio", "name": "LM Studio", "kind": "openai_compatible", "is_local": True},
+    {"key": "deepseek", "name": "DeepSeek", "kind": "openai_compatible", "is_local": False},
     {"key": "anthropic", "name": "Anthropic", "kind": "anthropic", "is_local": False},
     {"key": "openai", "name": "OpenAI", "kind": "openai_compatible", "is_local": False},
     {"key": "gemini", "name": "Google Gemini", "kind": "openai_compatible", "is_local": False},
@@ -49,6 +51,18 @@ def lmstudio() -> OpenAICompatibleProvider:
     return OpenAICompatibleProvider("lmstudio", get_settings().lmstudio_base_url, is_local=True)
 
 
+def default_live() -> dict:
+    """Which provider live runs use by default: DeepSeek, then Anthropic, then LM Studio."""
+    s = get_settings()
+    if s.deepseek_api_key:
+        return {"provider_key": "deepseek", "model_id": s.default_deepseek_model,
+                "judge": {"provider_key": "deepseek", "model_id": s.default_deepseek_judge}}
+    if s.anthropic_api_key:
+        return {"provider_key": "anthropic", "model_id": None, "judge": None}
+    return {"provider_key": "lmstudio", "model_id": s.default_local_model,
+            "judge": {"provider_key": "lmstudio", "model_id": s.default_local_judge}}
+
+
 def get_provider(key: str):
     if key in _overrides:
         return _overrides[key]
@@ -57,6 +71,8 @@ def get_provider(key: str):
         return lmstudio()
     if key == "anthropic":
         return AnthropicProvider(s.anthropic_api_key)
+    if key == "deepseek":
+        return OpenAICompatibleProvider("deepseek", s.deepseek_base_url, api_key=s.deepseek_api_key)
     if key == "openai":
         return OpenAICompatibleProvider("openai", "https://api.openai.com/v1", api_key=s.openai_api_key)
     if key == "gemini":

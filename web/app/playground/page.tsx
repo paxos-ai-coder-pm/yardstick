@@ -31,7 +31,7 @@ export default function PlaygroundPage() {
 
   const llms = (models ?? []).filter((m) => m.kind === "llm");
   useEffect(() => {
-    if (!targets.length && mode) setTargets([{ provider_key: mode.default_provider, model_id: mode.default_provider === "lmstudio" ? mode.default_local_model : llms.find((m) => m.provider_key === mode.default_provider)?.model_id ?? "" }]);
+    if (!targets.length && mode) setTargets([{ provider_key: mode.default_provider, model_id: mode.default_model ?? llms.find((m) => m.provider_key === mode.default_provider)?.model_id ?? "" }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
@@ -100,7 +100,7 @@ export default function PlaygroundPage() {
                 <div key={i} className="flex items-end gap-2">
                   <Field label="Provider">
                     <NativeSelect value={t.provider_key} onChange={(e) => setTargets(targets.map((x, j) => j === i ? { provider_key: e.target.value, model_id: llms.find((m) => m.provider_key === e.target.value)?.model_id ?? "" } : x))} className="w-32">
-                      {[...new Set(["lmstudio", ...llms.map((m) => m.provider_key)])].map((p) => <option key={p}>{p}</option>)}
+                      {[...new Set([mode?.default_provider ?? "lmstudio", "lmstudio", ...llms.map((m) => m.provider_key)])].map((p) => <option key={p}>{p}</option>)}
                     </NativeSelect>
                   </Field>
                   <div className="flex-1">

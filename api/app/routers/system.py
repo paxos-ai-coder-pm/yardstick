@@ -12,7 +12,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..experiments.pricing import LOCAL_PROVIDERS, current_price, get_budget, month_spend
 from ..models import AppSetting, AuditLog, Model, ModelPricing, Provider
-from ..providers import PROVIDER_CATALOG, get_provider, set_custom_base_url
+from ..providers import PROVIDER_CATALOG, default_live, get_provider, set_custom_base_url
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -27,6 +27,7 @@ def key_status() -> dict:
     import os
 
     return {"anthropic": bool(s.anthropic_api_key), "openai": bool(s.openai_api_key),
+            "deepseek": bool(s.deepseek_api_key),
             "gemini": bool(os.environ.get("GEMINI_API_KEY")), "lmstudio": True, "custom": True}
 
 
@@ -172,13 +173,17 @@ def add_price(body: PriceBody, db: Session = Depends(get_db)):
 @router.get("/mode")
 async def mode():
     s = get_settings()
-    lm_ok, lm_msg = await provider_health("lmstudio")
+    live = default_live()
+    lm_ok, lm_msg = (False, "Not checked") if s.deepseek_api_key else await provider_health("lmstudio")
     return {
         "anthropic_key": bool(s.anthropic_api_key),
+        "deepseek_key": bool(s.deepseek_api_key),
         "lmstudio_reachable": lm_ok,
         "lmstudio_status": lm_msg,
-        "live_available": bool(s.anthropic_api_key) or lm_ok,
-        "default_provider": "anthropic" if s.anthropic_api_key else "lmstudio",
+        "live_available": bool(s.deepseek_api_key or s.anthropic_api_key) or lm_ok,
+        "default_provider": live["provider_key"],
+        "default_model": live["model_id"],
+        "default_judge": live["judge"],
         "default_local_model": s.default_local_model,
         "default_local_judge": s.default_local_judge,
     }
