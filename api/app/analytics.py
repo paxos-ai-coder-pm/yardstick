@@ -14,6 +14,13 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .stats import (
+    MIN_PAIRED_TASKS,
+    bootstrap_ci,
+    bootstrap_percentile_ci,
+    bootstrap_ratio_ci,
+    paired_tests,
+)
 from .models import (
     AgentConfiguration,
     BenchmarkTask,
@@ -24,24 +31,14 @@ from .models import (
     OptimizationRecommendation,
 )
 
-LOW_CONFIDENCE = {"judge_low_confidence", "self_judged"}
+# Left out of headline success and quality: weak graders, and gradings that broke.
+LOW_CONFIDENCE = {"judge_low_confidence", "self_judged", "grading_failed"}
 ATTEMPTED = {"succeeded", "failed"}
-MIN_TASKS_PER_ARM = 10
+MIN_TASKS_PER_ARM = MIN_PAIRED_TASKS
 
 
 def pct(values: list[float], q: float) -> float | None:
     return float(np.percentile(values, q)) if values else None
-
-
-def bootstrap_ci(values: list[float], n: int = 2000, seed: int = 0) -> tuple[float, float] | None:
-    """95% bootstrap CI of the mean."""
-    if len(values) < 2:
-        return None
-    rng = np.random.default_rng(seed)
-    arr = np.asarray(values, dtype=float)
-    means = rng.choice(arr, size=(n, len(arr)), replace=True).mean(axis=1)
-    lo, hi = np.percentile(means, [2.5, 97.5])
-    return float(lo), float(hi)
 
 
 def safe_div(a: float | None, b: float | None) -> float | None:
@@ -50,7 +47,8 @@ def safe_div(a: float | None, b: float | None) -> float | None:
     return a / b
 
 
-def run_metrics(runs: list[dict]) -> dict:
+def run_metrics(runs: list[dict], full_ci: bool = False) -> dict:
+    """full_ci adds bootstrap CIs for cost per success and P50 latency (slower; used in comparisons)."""
     attempted = [r for r in runs if r["status"] in ATTEMPTED]
     headline = [r for r in attempted if r["grading_confidence"] not in LOW_CONFIDENCE]
     low_conf = [r for r in attempted if r["grading_confidence"] in LOW_CONFIDENCE]
@@ -78,8 +76,12 @@ def run_metrics(runs: list[dict]) -> dict:
         "cost_verified": all(r["cost_verified"] for r in attempted) if attempted else True,
         "cost_per_attempt": safe_div(total_cost, len(attempted)),
         "cost_per_success": safe_div(total_cost, successes_all),
+        "cost_per_success_ci": bootstrap_ratio_ci([r["cost_usd"] for r in attempted],
+                                                  [1.0 if r["success"] else 0.0 for r in attempted])
+        if full_ci and cost_known and successes_all else None,
         "latency_mean_ms": float(np.mean(lat)) if lat else None,
         "latency_p50_ms": pct(lat, 50),
+        "latency_p50_ci": bootstrap_percentile_ci(lat, 50) if full_ci else None,
         "latency_p95_ms": pct(lat, 95),
         "latency_p99_ms": pct(lat, 99),
         "input_tokens": sum(r["input_tokens"] for r in attempted),
@@ -129,7 +131,7 @@ def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
             "quality_score": run.quality_score, "grading_confidence": run.grading_confidence,
             "latency_ms": run.latency_ms, "cost_usd": run.cost_usd, "cost_verified": run.cost_verified,
             "input_tokens": run.input_tokens, "output_tokens": run.output_tokens, "retries": run.retries,
-            "failure_type": run.failure_type,
+            "failure_type": run.failure_type, "repetition": run.repetition,
             "when": run.finished_at or run.started_at or exp.created_at,
         })
     return out
@@ -310,7 +312,7 @@ def comparison(db: Session, exp: Experiment) -> dict:
     arms = []
     baseline = None
     for arm in exp.arms:
-        m = run_metrics(by_arm.get(arm.id, []))
+        m = run_metrics(by_arm.get(arm.id, []), full_ci=True)
         row = {"arm_id": arm.id, "label": arm.label, "model": arm.model_id, "provider": arm.provider_key,
                "architecture": arm.agent_configuration.architecture, "is_baseline": arm.is_baseline, **m}
         arms.append(row)
@@ -326,11 +328,18 @@ def comparison(db: Session, exp: Experiment) -> dict:
                 "latency_p50_pct": None if not baseline["latency_p50_ms"] or row["latency_p50_ms"] is None
                 else (row["latency_p50_ms"] - baseline["latency_p50_ms"]) / baseline["latency_p50_ms"] * 100,
             }
+    base_runs = by_arm.get(baseline["arm_id"], []) if baseline else []
+    for row in arms:
+        if baseline and not row["is_baseline"]:
+            row["tests"] = paired_tests(base_runs, by_arm.get(row["arm_id"], []))
     per_task = defaultdict(dict)
     for r in runs:
         if r["status"] in ATTEMPTED:
             cell = per_task[r["task_id"]].setdefault(r["arm_id"], {"success": 0, "n": 0})
             cell["n"] += 1
             cell["success"] += bool(r["success"])
-    return {"arms": arms, "per_task": per_task, "method": "Means with 95% bootstrap confidence intervals "
-            "(2,000 resamples). Paired significance tests arrive in Phase 2.", "min_tasks_per_arm": MIN_TASKS_PER_ARM}
+    return {"arms": arms, "per_task": per_task, "min_tasks_per_arm": MIN_TASKS_PER_ARM,
+            "method": "Means with 95% bootstrap confidence intervals (2,000 resamples, percentile method). Each configuration is tested against the baseline on shared "
+                      "tasks: a paired permutation test for quality and McNemar's exact test for success, at α = 0.05. "
+                      f"Fewer than {MIN_TASKS_PER_ARM} shared tasks is an insufficient sample and is never called "
+                      "significant. p-values are not adjusted for multiple comparisons."}

@@ -11,9 +11,11 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .db import session_scope
 from .experiments.worker import worker_loop
-from .routers import catalog, dashboard, experiments, playground, system
+from .routers import analysis, catalog, dashboard, experiments, playground, system
+from .routers import finance as finance_router
 from .seed.base import seed_base
 from .seed.demo import seed_demo
+from .failures import backfill
 
 logging.basicConfig(level=logging.INFO, format='{"t":"%(asctime)s","lvl":"%(levelname)s","log":"%(name)s","msg":"%(message)s"}')
 log = logging.getLogger("yardstick")
@@ -26,6 +28,10 @@ def seed() -> None:
         with session_scope() as db:
             if seed_demo(db):
                 log.info("created demo data")
+    with session_scope() as db:
+        n = backfill(db)
+        if n:
+            log.info("classified %d failed runs", n)
 
 
 @asynccontextmanager
@@ -55,7 +61,9 @@ _hits: dict[str, list[float]] = {}
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if request.method in ("POST", "PUT", "DELETE"):
+    # The calculator recomputes as sliders move; it reads data and changes nothing, so it isn't limited.
+    if request.method in ("POST", "PUT", "DELETE") and request.url.path not in ("/api/finance/model",
+                                                                                 "/api/reports/preview"):
         import time
 
         key = request.client.host if request.client else "?"
@@ -68,5 +76,6 @@ async def rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
-for r in (system.router, catalog.router, playground.router, experiments.router, dashboard.router):
+for r in (system.router, catalog.router, playground.router, experiments.router, dashboard.router, analysis.router,
+          finance_router.router):
     app.include_router(r)

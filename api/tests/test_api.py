@@ -80,7 +80,7 @@ def test_custom_architecture_validation(client):
 def _run(status="succeeded", success=True, quality=1.0, conf="deterministic", cost=0.01, task=1):
     return {"status": status, "success": success, "quality_score": quality, "grading_confidence": conf,
             "latency_ms": 1000.0, "cost_usd": cost, "cost_verified": True, "input_tokens": 1, "output_tokens": 1,
-            "retries": 0, "failure_type": None if success else "failed_acceptance", "task_id": task}
+            "retries": 0, "failure_type": None if success else "failed_acceptance_criteria", "task_id": task}
 
 
 def test_low_confidence_judge_runs_leave_headline_metrics():

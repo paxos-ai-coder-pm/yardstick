@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from ..agents.runner import BudgetExhausted, run_architecture
 from ..config import get_settings
 from ..db import session_scope
 from ..evaluation.engine import grade
+from ..failures import record_analysis
 from ..models import (
     AuditLog,
     BenchmarkTask,
@@ -177,8 +178,14 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
             if month_spend(db) >= b.monthly_cap_usd:
                 raise BudgetExhausted(f"Monthly cap of ${b.monthly_cap_usd:.2f} reached")
 
-    def cost_fn(model: str, tin: int, tout: int):
-        c = cost_of(price, tin, tout)
+    # Custom workflows can give an agent its own model on the arm's provider, so price per model.
+    prices = {model_id: price}
+
+    def cost_fn(model: str, tin: int, tout: int, cached: int = 0):
+        if model not in prices:
+            with session_scope() as db:
+                prices[model] = current_price(db, provider_key, model)
+        c = cost_of(prices[model], tin, tout, cached)
         if c:
             with session_scope() as db:
                 record_spend(db, c, "experiment", experiment_id, run_id)
@@ -223,6 +230,9 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
     with session_scope() as db:
         run = db.get(ExperimentRun, run_id)
         run.finished_at = now()
+        run_started = run.started_at or run.finished_at
+        if run_started.tzinfo is None:
+            run_started = run_started.replace(tzinfo=UTC)
         if result is None:
             run.status, run.success, run.failure_type, run.error = "failed", False, "timeout", timeout_note
             run.latency_ms = float(task_snapshot["max_time_s"]) * 1000
@@ -232,7 +242,12 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
                     run_id=run_id, agent_role=s.role, stage_index=s.stage_index, step_index=s.step_index,
                     status=s.status, model=s.model, depends_on=s.depends_on, input_messages=s.messages,
                     output=s.output, input_tokens=s.input_tokens, output_tokens=s.output_tokens, cost_usd=s.cost_usd,
-                    latency_ms=s.latency_ms, attempts=s.attempts, error=s.error, finished_at=now()))
+                    latency_ms=s.latency_ms, attempts=s.attempts, error=s.error, failure_type=s.failure_type,
+                    cached_input_tokens=s.cached_input_tokens, reasoning_tokens=s.reasoning_tokens,
+                    attempt_log=s.attempt_log, started_offset_ms=s.started_offset_ms,
+                    finished_offset_ms=s.finished_offset_ms,
+                    started_at=run_started + timedelta(milliseconds=s.started_offset_ms),
+                    finished_at=run_started + timedelta(milliseconds=s.finished_offset_ms)))
             run.latency_ms = result.latency_ms
             run.input_tokens = result.input_tokens
             run.output_tokens = result.output_tokens
@@ -248,28 +263,9 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
                 if result.failure_type == "cancelled":
                     run.status, run.failure_type = "cancelled", None
             else:
-                g = grading
-                run.success = g.success
-                run.quality_score = g.quality
-                run.grading_confidence = g.confidence
-                run.status = "succeeded" if g.success else "failed"
-                run.failure_type = None if g.success else (g.primary.failure_type or "failed_acceptance")
-                run.error = None if g.success else str(g.primary.details.get("error", ""))[:1000] or None
-                db.add(EvaluationResult(run_id=run_id, method=g.primary.method, dimension="primary",
-                                        score=g.primary.score, passed=g.primary.passed, confidence=g.confidence,
-                                        evaluator_model=g.judge_model, details=g.primary.details))
-                for dim, score in g.judge_scores.items():
-                    db.add(EvaluationResult(run_id=run_id, method="judge", dimension=dim, score=score,
-                                            confidence=g.confidence, evaluator_model=g.judge_model))
-                for dim, score in g.extras:
-                    db.add(EvaluationResult(run_id=run_id, method="semantic", dimension=dim, score=score,
-                                            confidence="deterministic",
-                                            evaluator_model=get_settings().default_embedding_model,
-                                            details={} if score is not None else {"note": "embedding model unavailable"}))
-                if g.judge_model and any(g.judge_tokens):
-                    jp = current_price(db, jcfg_raw["provider_key"], g.judge_model)
-                    jc = cost_of(jp, *g.judge_tokens)
-                    record_spend(db, jc, "judge", experiment_id, run_id)
+                store_grading(db, run, grading, (jcfg_raw or {}).get("provider_key"), experiment_id)
+        db.flush()
+        record_analysis(db, run)
         status, success, ftype = run.status, run.success, run.failure_type
         outcome = run.status
         summary = {"latency_ms": run.latency_ms, "cost_usd": run.cost_usd, "quality": run.quality_score,
@@ -277,6 +273,30 @@ async def execute_run(experiment_id: int, run_id: int) -> str:
     events.publish(experiment_id, {"type": "run_finished", "run_id": run_id, "status": status, "success": success,
                                    "failure_type": ftype, **summary})
     return outcome
+
+
+def store_grading(db: Session, run: ExperimentRun, g, judge_provider_key: str | None, experiment_id: int) -> None:
+    """Write a grading result onto a run. A grading that broke (judge or sandbox failure) is
+    marked "grading_failed" so headline metrics leave it out: it says nothing about the model."""
+    run.success = g.success
+    run.quality_score = g.quality
+    run.grading_confidence = "grading_failed" if g.primary.failure_type == "tool_execution_failure" else g.confidence
+    run.status = "succeeded" if g.success else "failed"
+    run.failure_type = None if g.success else (g.primary.failure_type or "failed_acceptance_criteria")
+    run.error = None if g.success else str(g.primary.details.get("error", ""))[:1000] or None
+    db.add(EvaluationResult(run_id=run.id, method=g.primary.method, dimension="primary",
+                            score=g.primary.score, passed=g.primary.passed, confidence=run.grading_confidence,
+                            evaluator_model=g.judge_model, details=g.primary.details))
+    for dim, score in g.judge_scores.items():
+        db.add(EvaluationResult(run_id=run.id, method="judge", dimension=dim, score=score,
+                                confidence=g.confidence, evaluator_model=g.judge_model))
+    for dim, score in g.extras:
+        db.add(EvaluationResult(run_id=run.id, method="semantic", dimension=dim, score=score,
+                                confidence="deterministic", evaluator_model=get_settings().default_embedding_model,
+                                details={} if score is not None else {"note": "embedding model unavailable"}))
+    if g.judge_model and any(g.judge_tokens) and judge_provider_key:
+        jp = current_price(db, judge_provider_key, g.judge_model)
+        record_spend(db, cost_of(jp, *g.judge_tokens), "judge", experiment_id, run.id)
 
 
 def queue_experiment(db: Session, exp: Experiment) -> None:

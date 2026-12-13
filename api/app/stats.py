@@ -1,0 +1,163 @@
+"""Statistical methods named in the spec's statistics section, and nothing else.
+
+- Bootstrap 95% confidence intervals on headline metrics.
+- Paired comparisons on shared tasks: a paired permutation test for quality scores and
+  McNemar's exact test for success rates.
+- Fewer than MIN_PAIRED_TASKS shared tasks: "insufficient sample", never "significant".
+
+Every result carries the name of its method so the UI and reports can show it.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections import defaultdict
+from math import comb
+
+import numpy as np
+
+ALPHA = 0.05
+MIN_PAIRED_TASKS = 10
+BOOTSTRAP_RESAMPLES = 2000
+EXACT_PERMUTATION_MAX = 16  # enumerate all 2^n sign flips up to this many pairs
+PERMUTATIONS = 20_000
+
+BOOTSTRAP_METHOD = f"95% bootstrap confidence interval ({BOOTSTRAP_RESAMPLES:,} resamples, percentile method)"
+
+
+def bootstrap_ci(values: list[float], n: int = BOOTSTRAP_RESAMPLES, seed: int = 0) -> tuple[float, float] | None:
+    """95% bootstrap CI of the mean."""
+    if len(values) < 2:
+        return None
+    rng = np.random.default_rng(seed)
+    arr = np.asarray(values, dtype=float)
+    means = arr[rng.integers(0, len(arr), size=(n, len(arr)))].mean(axis=1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def bootstrap_ratio_ci(numer: list[float], denom: list[float], n: int = BOOTSTRAP_RESAMPLES,
+                       seed: int = 0) -> tuple[float, float] | None:
+    """95% bootstrap CI of sum(numer) / sum(denom), resampling attempts together.
+
+    Used for cost per successful task: numer = cost of each attempt, denom = 1 if it
+    succeeded. Resamples with no successes are dropped; if more than half are, there is
+    no reliable interval."""
+    if len(numer) < 2 or len(numer) != len(denom):
+        return None
+    rng = np.random.default_rng(seed)
+    a, b = np.asarray(numer, dtype=float), np.asarray(denom, dtype=float)
+    idx = rng.integers(0, len(a), size=(n, len(a)))
+    num, den = a[idx].sum(axis=1), b[idx].sum(axis=1)
+    ok = den > 0
+    if ok.sum() < n / 2:
+        return None
+    lo, hi = np.percentile(num[ok] / den[ok], [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def bootstrap_percentile_ci(values: list[float], q: float, n: int = BOOTSTRAP_RESAMPLES,
+                            seed: int = 0) -> tuple[float, float] | None:
+    """95% bootstrap CI of the q-th percentile (for P50 latency)."""
+    if len(values) < 2:
+        return None
+    rng = np.random.default_rng(seed)
+    arr = np.asarray(values, dtype=float)
+    stats = np.percentile(arr[rng.integers(0, len(arr), size=(n, len(arr)))], q, axis=1)
+    lo, hi = np.percentile(stats, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def paired_permutation_test(diffs: list[float], seed: int = 0) -> dict:
+    """Two-sided paired permutation (sign-flip) test of mean difference = 0."""
+    d = np.asarray(diffs, dtype=float)
+    n = len(d)
+    if n == 0:
+        return {"p_value": None, "exact": True, "permutations": 0}
+    observed = abs(d.mean())
+    if n <= EXACT_PERMUTATION_MAX:
+        signs = np.array(list(itertools.product((1.0, -1.0), repeat=n)))
+        means = np.abs((signs * d).mean(axis=1))
+        p = float(np.mean(means >= observed - 1e-12))
+        return {"p_value": p, "exact": True, "permutations": len(signs)}
+    rng = np.random.default_rng(seed)
+    signs = rng.choice((1.0, -1.0), size=(PERMUTATIONS, n))
+    means = np.abs((signs * d).mean(axis=1))
+    p = float((np.sum(means >= observed - 1e-12) + 1) / (PERMUTATIONS + 1))
+    return {"p_value": p, "exact": False, "permutations": PERMUTATIONS}
+
+
+def mcnemar_exact(b: int, c: int) -> float:
+    """Two-sided exact McNemar test: binomial test of b vs c discordant pairs at p = 0.5."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    p = 2 * sum(comb(n, i) for i in range(k + 1)) / 2**n
+    return float(min(1.0, p))
+
+
+def _verdict(p: float | None, tasks: int) -> str:
+    if tasks < MIN_PAIRED_TASKS:
+        return "insufficient sample"
+    if p is None:
+        return "not testable"
+    return "significant" if p < ALPHA else "not significant"
+
+
+def paired_tests(baseline_runs: list[dict], candidate_runs: list[dict]) -> dict:
+    """Compare a candidate arm with the baseline on the tasks both attempted.
+
+    Quality: per-task mean quality (over repetitions) for each arm, differences tested with a
+    paired permutation test. Success: attempts paired by (task, repetition), tested with
+    McNemar's exact test. Only headline-graded attempts count (no local or self-judging judge).
+    """
+    def usable(r):
+        return r["status"] in ("succeeded", "failed") and r["grading_confidence"] not in (
+            "judge_low_confidence", "self_judged", "grading_failed")
+
+    bq, cq = defaultdict(list), defaultdict(list)
+    bs, cs = {}, {}
+    for r in filter(usable, baseline_runs):
+        if r["quality_score"] is not None:
+            bq[r["task_id"]].append(r["quality_score"])
+        bs[(r["task_id"], r.get("repetition", 1))] = bool(r["success"])
+    for r in filter(usable, candidate_runs):
+        if r["quality_score"] is not None:
+            cq[r["task_id"]].append(r["quality_score"])
+        cs[(r["task_id"], r.get("repetition", 1))] = bool(r["success"])
+
+    q_tasks = sorted(set(bq) & set(cq))
+    diffs = [float(np.mean(cq[t]) - np.mean(bq[t])) for t in q_tasks]
+    perm = paired_permutation_test(diffs)
+    quality = {
+        "method": "Paired permutation test, two-sided, on per-task mean quality ("
+                  + (f"exact over all {perm['permutations']:,} sign flips" if perm["exact"]
+                     else f"{perm['permutations']:,} random sign flips") + ")",
+        "pairs": len(q_tasks),
+        "tasks": len(q_tasks),
+        "mean_diff": float(np.mean(diffs)) if diffs else None,
+        "diff_ci": bootstrap_ci(diffs),
+        "diff_ci_method": BOOTSTRAP_METHOD,
+        "p_value": perm["p_value"],
+        "verdict": _verdict(perm["p_value"], len(q_tasks)),
+    }
+
+    keys = sorted(set(bs) & set(cs))
+    b = sum(1 for k in keys if bs[k] and not cs[k])  # baseline passed, candidate failed
+    c = sum(1 for k in keys if cs[k] and not bs[k])
+    p = mcnemar_exact(b, c) if keys else None
+    s_tasks = len({k[0] for k in keys})
+    success = {
+        "method": "McNemar's exact test, two-sided, on attempts paired by task and repetition",
+        "pairs": len(keys),
+        "tasks": s_tasks,
+        "baseline_only": b,
+        "candidate_only": c,
+        "both": sum(1 for k in keys if bs[k] and cs[k]),
+        "neither": sum(1 for k in keys if not bs[k] and not cs[k]),
+        "diff": (c - b) / len(keys) if keys else None,
+        "p_value": p,
+        "verdict": _verdict(p, s_tasks),
+    }
+    return {"quality": quality, "success": success, "alpha": ALPHA, "min_tasks": MIN_PAIRED_TASKS}

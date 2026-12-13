@@ -26,6 +26,7 @@ const STATUS_STYLE: Record<string, { ring: string; dot: string; label: string }>
   retrying: { ring: "border-warning/70", dot: "bg-warning animate-pulse", label: "Retrying" },
   completed: { ring: "border-success/50", dot: "bg-success", label: "Completed" },
   failed: { ring: "border-destructive/70", dot: "bg-destructive", label: "Failed" },
+  skipped: { ring: "border-dashed border-border", dot: "bg-muted-foreground/30", label: "Skipped (condition)" },
 };
 
 type AgentNodeData = { title: string; state?: AgentState; selected?: boolean; showStats: boolean };
@@ -95,7 +96,7 @@ export function AgentGraph({
       for (const dep of r.depends_on ?? []) {
         const id = `${dep}->${r.name}`;
         const target = states?.[r.name]?.status;
-        const flowing = activeEdges?.has(id) || (live && target && !["waiting", "completed", "failed"].includes(target));
+        const flowing = activeEdges?.has(id) || (live && target && !["waiting", "completed", "failed", "skipped"].includes(target));
         edges.push({
           id,
           source: dep,

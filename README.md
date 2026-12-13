@@ -10,7 +10,7 @@ It answers five questions:
 4. Where, when and why do agents fail?
 5. Can spend go down without losing quality?
 
-This repository is Phase 1 of 4. See [Status](#status) for what works today.
+Phases 1 and 2 of 4 are done. See [Status](#status) for what works today.
 
 ## What's in Phase 1
 
@@ -22,6 +22,15 @@ This repository is Phase 1 of 4. See [Status](#status) for what works today.
 - **Budget safety.** Caps per experiment ($2) and per month ($20), confirmation above $0.50, a ledger of every paid call, and a hard stop when a cap is reached. A paid model with no price can't run, because missing prices never count as zero.
 - **Demo mode.** 11 simulated experiments so every screen works without keys. Simulated data is labeled everywhere and never mixes with live results.
 - **Dashboard, playground, cost and evaluation views, settings.**
+
+## What Phase 2 added
+
+- **Failure analysis.** Every failed run gets one of the spec's 15 failure types, where it happened (agent and stage), the evidence it was classified from, a probable cause and a corrective action. Observed facts, the rule-based cause and an optional AI explanation are shown and stored separately. Agent communication failures are detected by grading each intermediate agent's output.
+- **Execution traces and replay.** A searchable list of every run, and a run page with a timeline, retry history, each agent's inputs and outputs, and playback on the agent graph. "Replay with changes" re-runs the task with a different architecture, model or inference settings as a new one-task experiment.
+- **Statistics.** Bootstrap 95% CIs on success, quality, cost per success and P50 latency. Each configuration is tested against the baseline with a paired permutation test (quality) and McNemar's exact test (success). Fewer than 10 shared tasks is reported as an insufficient sample, never as significant.
+- **ROI calculator and financial simulator.** Measured unit costs and editable assumptions give operating cost, savings, ROI, payback, break-even volume and TCO, compared with another configuration or with the manual process. It includes conservative, base and optimistic scenarios, four volume levels, a Monte Carlo simulation and a sensitivity analysis. Every figure is labeled measured, estimated or projected.
+- **Custom agent workflows.** A drag-and-drop editor in Agent Studio for agents and their connections. Parallel and sequential stages follow from the graph. Agents can be conditional and have their own prompt, model, retry limit and budget. Each save is a new version.
+- **Executive reports.** Thirteen sections built from stored results by fixed templates, exported as PDF, Excel, CSV and JSON, plus an Executive Summary page.
 
 ## Providers
 
@@ -74,9 +83,10 @@ You need Python 3.12 (`uv python install 3.12`), Node 20 or newer, and Docker fo
 ## Tests
 
 ```bash
-cd api && uv run pytest              # 59 tests; the sandbox tests skip if Docker isn't running
+cd api && uv run pytest              # 83 tests; the sandbox tests skip if Docker isn't running
 cd web && npx playwright test e2e/demo.spec.ts   # needs the API and web app running
 cd web && npx playwright test e2e/workflow.spec.ts   # runs a real experiment on the default provider
+cd web && npx playwright test e2e/phase2.spec.ts     # needs a finished live experiment; see PROGRESS.md
 ```
 
 ## How it fits together
@@ -86,7 +96,8 @@ web (Next.js 16, shadcn/ui, ECharts, React Flow)
   │  REST + WebSocket
   ▼
 api (FastAPI)
-  ├─ routers ─ experiments, playground, catalog, dashboard, settings
+  ├─ routers ─ experiments, playground, catalog, dashboard, settings,
+  │            analysis (traces, failures, replay), finance (ROI, reports)
   ├─ worker  ─ asyncio loop claiming rows from the jobs table
   │    └─ executor ─ runs × agent runner ─ provider adapters (DeepSeek, Anthropic, LM Studio, …)
   │                 └─ evaluation ─ graders, Docker sandbox, embeddings, judge
@@ -100,7 +111,7 @@ There is no Celery or Redis. Background work lives in a `jobs` table, and runs i
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Functional MVP | Done. See `PROGRESS.md` for the exit check. |
-| 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Not started |
+| 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Done. See `PROGRESS.md` for the exit check. |
 | 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Not started |
 | 4 | CI, full test suite, hardening, docs | Not started |
 

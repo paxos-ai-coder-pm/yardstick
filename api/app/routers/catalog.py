@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..agents.architectures import validate_spec
+from ..agents.architectures import stages_from_graph, validate_spec
 from ..db import get_db
 from ..models import AgentConfiguration, AuditLog, BenchmarkTask, Dataset
 
@@ -171,9 +171,26 @@ class ConfigBody(BaseModel):
     spec: dict
 
 
+def _with_stages(spec: dict) -> tuple[dict, list[str]]:
+    """Custom workflows from the editor send roles and dependencies; stages come from the graph."""
+    spec = dict(spec)
+    try:
+        spec["stages"] = stages_from_graph(spec.get("roles", []))
+    except (ValueError, KeyError, TypeError) as e:
+        return spec, [str(e) if isinstance(e, ValueError) else "Every agent needs a name."]
+    return spec, validate_spec(spec)
+
+
+@router.post("/agent-configs/validate")
+def validate_config(body: ConfigBody):
+    spec, problems = _with_stages(body.spec)
+    return {"valid": not problems, "problems": problems, "stages": spec.get("stages", [])}
+
+
 @router.post("/agent-configs")
 def create_config(body: ConfigBody, db: Session = Depends(get_db)):
-    problems = validate_spec(body.spec)
+    spec, problems = _with_stages(body.spec)
+    body.spec = spec
     if problems:
         raise HTTPException(422, {"message": "The architecture is not valid", "errors": problems})
     version = (db.execute(select(func.max(AgentConfiguration.version)).where(

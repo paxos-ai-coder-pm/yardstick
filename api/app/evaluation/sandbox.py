@@ -95,7 +95,7 @@ def _run_container(script: str, timeout_s: int) -> str:
 async def unit_tests(output: str, cfg: dict, timeout_s: int = 30) -> GradeResult:
     blocks = code_blocks(output, "python")
     if not blocks:
-        return GradeResult("unit_tests", 0.0, False, {"error": "No python code block found"}, "invalid_format")
+        return GradeResult("unit_tests", 0.0, False, {"error": "No python code block found"}, "invalid_output_format")
     src = max(blocks, key=len)
     script = HARNESS.format(src=src, tests=cfg["tests"])
     try:
@@ -110,10 +110,10 @@ async def unit_tests(output: str, cfg: dict, timeout_s: int = 30) -> GradeResult
     if "timeout" in data:
         return GradeResult("unit_tests", 0.0, False, {"error": "Sandbox time limit reached"}, "timeout")
     if "load_error" in data:
-        return GradeResult("unit_tests", 0.0, False, {"error": data["load_error"]}, "failed_acceptance")
+        return GradeResult("unit_tests", 0.0, False, {"error": data["load_error"]}, "failed_acceptance_criteria")
     results = data["results"]
     passed = sum(r["passed"] for r in results)
     score = passed / len(results) if results else 0.0
     ok = passed == len(results)
     return GradeResult("unit_tests", score, ok, {"passed": passed, "total": len(results), "results": results},
-                       None if ok else "failed_acceptance")
+                       None if ok else "failed_acceptance_criteria")

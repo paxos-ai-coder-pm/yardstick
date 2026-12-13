@@ -37,6 +37,11 @@ class StepResult:
     attempts: int = 1
     error: str | None = None
     failure_type: str | None = None
+    started_offset_ms: float = 0.0  # from the start of the run
+    finished_offset_ms: float = 0.0
+    cached_input_tokens: int = 0
+    reasoning_tokens: int = 0
+    attempt_log: list[dict] = field(default_factory=list)  # one entry per provider call
 
 
 @dataclass
@@ -66,7 +71,7 @@ class RunResult:
 
 
 EventFn = Callable[[dict], Awaitable[None] | None]
-CostFn = Callable[[str, int, int], float | None]  # (model, in_tokens, out_tokens) -> usd
+CostFn = Callable[..., float | None]  # (model, in_tokens, out_tokens, cached_in_tokens=0) -> usd
 BudgetFn = Callable[[], Awaitable[None]]  # raises BudgetExhausted
 
 
@@ -77,11 +82,24 @@ def build_task_prompt(task_text: str) -> str:
 def compose_user_prompt(task_prompt: str, role: dict, outputs: dict[str, str], titles: dict[str, str]) -> str:
     parts = [task_prompt]
     for dep in role.get("depends_on", []):
-        parts.append(f"--- Output from {titles.get(dep, dep)} ---\n{outputs.get(dep, '').strip()}")
+        out = (outputs.get(dep) or "").strip() or "(no output: this agent did not run)"
+        parts.append(f"--- Output from {titles.get(dep, dep)} ---\n{out}")
     return "\n\n".join(parts)
 
 
 FINAL_RE = re.compile(r"FINAL ANSWER\s*:\s*", re.IGNORECASE)
+
+
+def condition_met(cond: dict | None, outputs: dict[str, str]) -> bool:
+    """Conditional execution for custom workflows.
+
+    {"type": "always"} or None runs the agent. {"type": "if_contains", "role": r, "text": t}
+    runs it only when role r's output contains t (case-insensitive); "if_not_contains" is
+    the opposite."""
+    if not cond or cond.get("type", "always") == "always":
+        return True
+    found = (cond.get("text") or "").lower() in (outputs.get(cond.get("role", ""), "") or "").lower()
+    return found if cond["type"] == "if_contains" else not found
 
 
 def extract_final_answer(text: str) -> str:
@@ -136,6 +154,23 @@ async def run_architecture(
         user = compose_user_prompt(task_prompt, role, outputs, titles)
         messages = [{"role": "system", "content": role["system"]}, {"role": "user", "content": user}]
         step = StepResult(name, stage_index, step_index, role_model, list(role.get("depends_on", [])), messages)
+        step.started_offset_ms = (time.perf_counter() - started) * 1000
+        if not condition_met(role.get("condition"), outputs):
+            c = role["condition"]
+            step.status = "skipped"
+            step.error = None
+            step.attempts = 0
+            step.cost_usd = 0.0
+            step.output = ""
+            step.attempt_log.append({"skipped": True, "reason": f"Condition not met: {c.get('role')} output "
+                                     f"{'does not contain' if c['type'] == 'if_contains' else 'contains'} \"{c.get('text')}\""})
+            step.finished_offset_ms = step.started_offset_ms
+            await _emit(on_event, {"type": "agent_done", "agent": name, "status": "skipped", "latency_ms": 0,
+                                   "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "error": None,
+                                   "output_preview": step.attempt_log[0]["reason"]})
+            return step
+        role_retries = int(role.get("max_retries", max_retries))
+        role_budget = role.get("budget_usd")
         status = "planning" if name in ("planner", "manager", "architect") else (
             "reviewing" if "review" in name or "checker" in name or name == "tester" else "executing"
         )
@@ -147,9 +182,14 @@ async def run_architecture(
                 step.status, step.failure_type = "failed", "infinite_loop"
                 step.error = f"Call limit of {max_calls} reached"
                 break
+            if role_budget is not None and step.cost_usd is not None and step.cost_usd >= float(role_budget):
+                step.status, step.failure_type = "failed", "budget_exhaustion"
+                step.error = f"Agent budget of ${float(role_budget):.4f} reached"
+                break
             if budget_check:
                 await budget_check()
             calls += 1
+            call_started = (time.perf_counter() - started) * 1000
             try:
                 c = await provider.complete(
                     CompletionRequest(
@@ -165,8 +205,10 @@ async def run_architecture(
                 step.output = c.text
                 step.input_tokens += c.input_tokens
                 step.output_tokens += c.output_tokens
+                step.cached_input_tokens += c.cached_input_tokens
+                step.reasoning_tokens += c.reasoning_tokens
                 step.latency_ms += c.latency_ms
-                cost = cost_fn(role_model, c.input_tokens, c.output_tokens) if cost_fn else 0.0
+                cost = cost_fn(role_model, c.input_tokens, c.output_tokens, c.cached_input_tokens) if cost_fn else 0.0
                 step.cost_usd = None if (cost is None or step.cost_usd is None) else step.cost_usd + cost
                 if not c.text.strip():
                     step.status, step.failure_type = "failed", "incomplete_task"
@@ -177,15 +219,30 @@ async def run_architecture(
                                       + ". Raise max tokens per agent call.")
                     else:
                         step.error = "Empty response"
+                if (role_budget is not None and step.status != "failed" and step.cost_usd is not None
+                        and step.cost_usd > float(role_budget)):
+                    step.status, step.failure_type = "failed", "budget_exhaustion"
+                    step.error = f"Agent spent ${step.cost_usd:.4f}, over its ${float(role_budget):.4f} budget"
+                step.attempt_log.append({"attempt": attempt, "started_ms": round(call_started, 1),
+                                         "latency_ms": round(c.latency_ms, 1), "input_tokens": c.input_tokens,
+                                         "output_tokens": c.output_tokens, "reasoning_tokens": c.reasoning_tokens,
+                                         "cached_input_tokens": c.cached_input_tokens, "cost_usd": cost,
+                                         "finish_reason": (c.raw or {}).get("finish_reason"),
+                                         "outcome": "ok" if c.text.strip() else "empty"})
                 break
             except ProviderError as e:
-                if e.retryable and attempt <= max_retries:
+                will_retry = e.retryable and attempt <= role_retries
+                step.attempt_log.append({"attempt": attempt, "started_ms": round(call_started, 1),
+                                         "outcome": "error", "failure_type": e.failure_type, "error": str(e)[:500],
+                                         "retried": will_retry})
+                if will_retry:
                     await _emit(on_event, {"type": "agent_status", "agent": name, "status": "retrying"})
                     await asyncio.sleep(min(2**attempt, 10))
                     continue
                 step.status, step.failure_type, step.error = "failed", e.failure_type, str(e)
                 break
         step.attempts = attempt
+        step.finished_offset_ms = (time.perf_counter() - started) * 1000
         await _emit(
             on_event,
             {
@@ -216,7 +273,7 @@ async def run_architecture(
             for s in steps:
                 outputs[s.role] = s.output
                 result.steps.append(s)
-                result.retries += s.attempts - 1
+                result.retries += max(0, s.attempts - 1)  # skipped agents have 0 attempts
             failed = [s for s in steps if s.status == "failed"]
             if failed:
                 f = failed[0]
@@ -230,6 +287,10 @@ async def run_architecture(
         result.status, result.failure_type, result.error = "budget_exhausted", "budget_exhaustion", str(e)
 
     result.latency_ms = (time.perf_counter() - started) * 1000
+    final = next((s for s in result.steps if s.role == spec["final_role"]), None)
+    if result.status == "completed" and final is not None and final.status == "skipped":
+        result.status, result.failure_type = "failed", "incomplete_task"
+        result.error = f"{titles[final.role]}: skipped by its condition, so the run has no final answer"
     if result.status == "completed":
         # Keep the full reply; graders extract the answer or code block they need.
         result.final_output = outputs.get(spec["final_role"], "")

@@ -38,11 +38,11 @@ MODELS = {
 ARCH_BOOST = {"single": 0.0, "two": 0.06, "four": 0.09, "eight": 0.10}
 DIFF_PENALTY = {"beginner": 0.0, "intermediate": -0.08, "advanced": -0.18, "expert": -0.25}
 FAIL_TYPES_BY_ARCH = {
-    "single": ["incorrect_reasoning", "failed_acceptance", "invalid_format", "hallucination", "timeout"],
-    "two": ["incorrect_reasoning", "failed_acceptance", "invalid_format", "hallucination", "api_error"],
-    "four": ["failed_acceptance", "incorrect_reasoning", "agent_communication_failure", "timeout", "rate_limit"],
+    "single": ["incorrect_reasoning", "failed_acceptance_criteria", "invalid_output_format", "hallucination", "timeout"],
+    "two": ["incorrect_reasoning", "failed_acceptance_criteria", "invalid_output_format", "hallucination", "api_error"],
+    "four": ["failed_acceptance_criteria", "incorrect_reasoning", "agent_communication_failure", "timeout", "rate_limit"],
     "eight": ["agent_communication_failure", "dependency_failure", "timeout", "context_overflow",
-              "failed_acceptance", "rate_limit", "infinite_loop"],
+              "failed_acceptance_criteria", "rate_limit", "infinite_loop"],
 }
 
 AGENT_LEVEL_FAILURES = {"agent_communication_failure", "dependency_failure", "timeout", "context_overflow",

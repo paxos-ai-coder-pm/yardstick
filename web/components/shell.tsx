@@ -14,7 +14,7 @@ type Item = { href: string; label: string; icon: React.ElementType; phase?: numb
 const NAV: { section: string; items: Item[] }[] = [
   { section: "Overview", items: [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
-    { href: "/summary", label: "Executive Summary", icon: FileText, phase: 2 },
+    { href: "/summary", label: "Executive Summary", icon: FileText },
   ] },
   { section: "Workspace", items: [
     { href: "/playground", label: "Model Playground", icon: Sparkles },
@@ -25,17 +25,17 @@ const NAV: { section: string; items: Item[] }[] = [
   { section: "Monitoring", items: [
     { href: "/live", label: "Live Executions", icon: Activity },
     { href: "/evaluations", label: "Evaluations", icon: Gauge },
-    { href: "/traces", label: "Execution Traces", icon: ScrollText, phase: 2 },
-    { href: "/failures", label: "Failure Analysis", icon: TriangleAlert, phase: 2 },
+    { href: "/traces", label: "Execution Traces", icon: ScrollText },
+    { href: "/failures", label: "Failure Analysis", icon: TriangleAlert },
   ] },
   { section: "Intelligence", items: [
     { href: "/costs", label: "Cost Analytics", icon: CircleDollarSign },
-    { href: "/roi", label: "ROI Calculator", icon: Calculator, phase: 2 },
+    { href: "/roi", label: "ROI Calculator", icon: Calculator },
     { href: "/optimization", label: "Optimization Engine", icon: Wand2, phase: 3 },
     { href: "/autonomous", label: "Autonomous Experiments", icon: Repeat, phase: 3 },
   ] },
   { section: "Management", items: [
-    { href: "/reports", label: "Reports", icon: BarChart3, phase: 2 },
+    { href: "/reports", label: "Reports", icon: BarChart3 },
     { href: "/integrations", label: "Integrations", icon: Plug, phase: 3 },
     { href: "/settings", label: "Settings", icon: Settings },
   ] },

@@ -8,6 +8,7 @@ import { Archive, ArrowLeft, Copy, Download, Pause, Play, Square, X } from "luci
 import { AgentGraph, type AgentState } from "@/components/agent-graph";
 import { base, Chart, useChartTheme } from "@/components/chart";
 import { EstimateView } from "@/components/estimate-view";
+import { RunView } from "@/components/run-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, ErrorNote, Loading, PageHeader, Panel, Pill, SimulatedBadge, Stat, StatusPill } from "@/components/ui-bits";
@@ -95,6 +96,12 @@ export function ExperimentDetail({ id }: { id: number }) {
           </div>
         }
       />
+      {e.config?.replay_of_run && (
+        <div className="mb-4 rounded-lg border bg-card px-3 py-2 text-sm">
+          Replay of <Link className="text-primary hover:underline" href={`/traces/${e.config.replay_of_run}`}>run {e.config.replay_of_run}</Link>
+          {e.config.replay_changes?.length ? <span className="text-muted-foreground"> with {e.config.replay_changes.join(", ")}.</span> : <span className="text-muted-foreground"> with the same configuration.</span>}
+        </div>
+      )}
       {e.status_note && <div className="mb-4 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning">{e.status_note}</div>}
 
       <div className="mb-4 grid grid-cols-2 gap-4 rounded-xl border bg-card p-4 sm:grid-cols-3 lg:grid-cols-6">
@@ -321,8 +328,8 @@ function Comparison({ data, e }: { data: any; e: Experiment }) {
                   </td>
                   <td className="tabular py-2.5">{pct(a.success_rate)}<div className="text-xs text-muted-foreground">{ciPct(a.success_rate_ci) ?? "no CI"}</div>{a.vs_baseline && !a.is_baseline && a.vs_baseline.success_rate != null && <Delta v={a.vs_baseline.success_rate * 100} unit=" pts" />}</td>
                   <td className="tabular py-2.5">{a.quality == null ? "—" : (a.quality * 100).toFixed(0)}<div className="text-xs text-muted-foreground">{a.quality_ci ? `${(a.quality_ci[0] * 100).toFixed(0)}–${(a.quality_ci[1] * 100).toFixed(0)}` : ""}</div></td>
-                  <td className="tabular py-2.5">{a.cost_complete ? usd(a.cost_per_success) : "Unpriced"}{a.vs_baseline && !a.is_baseline && a.vs_baseline.cost_per_success_pct != null && <Delta v={a.vs_baseline.cost_per_success_pct} unit="%" invert />}</td>
-                  <td className="tabular py-2.5">{secs(a.latency_p50_ms)} / {secs(a.latency_p95_ms)}{a.vs_baseline && !a.is_baseline && a.vs_baseline.latency_p50_pct != null && <Delta v={a.vs_baseline.latency_p50_pct} unit="%" invert />}</td>
+                  <td className="tabular py-2.5">{a.cost_complete ? usd(a.cost_per_success) : "Unpriced"}{a.cost_per_success_ci && <div className="text-xs text-muted-foreground">{usd(a.cost_per_success_ci[0])}–{usd(a.cost_per_success_ci[1])}</div>}{a.vs_baseline && !a.is_baseline && a.vs_baseline.cost_per_success_pct != null && <Delta v={a.vs_baseline.cost_per_success_pct} unit="%" invert />}</td>
+                  <td className="tabular py-2.5">{secs(a.latency_p50_ms)} / {secs(a.latency_p95_ms)}{a.latency_p50_ci && <div className="text-xs text-muted-foreground">P50 {secs(a.latency_p50_ci[0])}–{secs(a.latency_p50_ci[1])}</div>}{a.vs_baseline && !a.is_baseline && a.vs_baseline.latency_p50_pct != null && <Delta v={a.vs_baseline.latency_p50_pct} unit="%" invert />}</td>
                   <td className="tabular py-2.5">{num(a.input_tokens + a.output_tokens)}</td>
                   <td className="tabular py-2.5">{pct(a.failure_rate, 0)}<div className="text-xs text-muted-foreground">{Object.entries(a.failures).map(([k, v]) => `${label(k)} ${v}`).join(", ")}</div></td>
                   <td className="tabular py-2.5">{pct(a.retry_rate, 0)}</td>
@@ -332,10 +339,60 @@ function Comparison({ data, e }: { data: any; e: Experiment }) {
             </tbody>
           </table>
         </div>
-        {arms.some((a) => a.low_confidence_runs > 0) && <p className="mt-3 text-xs text-muted-foreground">Runs graded by a local judge are excluded from success and quality above, and counted in failures and cost.</p>}
+        {arms.some((a) => a.low_confidence_runs > 0) && <p className="mt-3 text-xs text-muted-foreground">Runs graded by a local or self-judging model, or whose grading failed, are excluded from success and quality above, and counted in failures and cost.</p>}
       </Panel>
+      {arms.some((a) => a.tests) && <TestsPanel arms={arms} />}
       <Panel title="Success rate with 95% confidence intervals"><Chart ariaLabel="Success rate by configuration with confidence intervals" option={option} height={280} /></Panel>
     </div>
+  );
+}
+
+const VERDICT_TONE: Record<string, "success" | "muted" | "warning"> = { significant: "success", "not significant": "muted", "insufficient sample": "warning", "not testable": "muted" };
+
+function pv(p: number | null) {
+  return p == null ? "—" : p < 0.001 ? "< 0.001" : p.toFixed(3);
+}
+
+function TestsPanel({ arms }: { arms: any[] }) {
+  const tested = arms.filter((a) => a.tests);
+  return (
+    <Panel title="Significance tests against the baseline" subtitle={`Paired on the tasks both configurations ran. α = ${tested[0].tests.alpha}; fewer than ${tested[0].tests.min_tasks} shared tasks is an insufficient sample and is never called significant.`}>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] text-sm">
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr><th className="pb-2 font-normal">Configuration</th><th className="pb-2 font-normal">Metric</th><th className="pb-2 font-normal">Shared tasks</th><th className="pb-2 font-normal">Difference vs baseline</th><th className="pb-2 font-normal">Detail</th><th className="pb-2 font-normal">p-value</th><th className="pb-2 font-normal">Result</th><th className="pb-2 font-normal">Method</th></tr>
+          </thead>
+          <tbody className="divide-y align-top">
+            {tested.flatMap((a) => {
+              const q = a.tests.quality, s = a.tests.success;
+              const name = <><div className="font-medium">{ARCH_NAMES[a.architecture] ?? a.architecture}</div><div className="text-xs text-muted-foreground">{a.model}</div></>;
+              return [
+                <tr key={`${a.arm_id}q`}>
+                  <td className="py-2 pr-3" rowSpan={2}>{name}</td>
+                  <td className="py-2">Quality</td>
+                  <td className="tabular py-2">{q.tasks}</td>
+                  <td className="tabular py-2">{q.mean_diff == null ? "—" : `${q.mean_diff > 0 ? "+" : ""}${(q.mean_diff * 100).toFixed(1)} pts`}</td>
+                  <td className="tabular py-2 text-xs text-muted-foreground">{q.diff_ci ? `95% CI ${(q.diff_ci[0] * 100).toFixed(1)} to ${(q.diff_ci[1] * 100).toFixed(1)} pts` : "—"}</td>
+                  <td className="tabular py-2">{pv(q.p_value)}</td>
+                  <td className="py-2"><Pill tone={VERDICT_TONE[q.verdict]}>{q.verdict}</Pill></td>
+                  <td className="py-2 text-xs text-muted-foreground">{q.method}</td>
+                </tr>,
+                <tr key={`${a.arm_id}s`}>
+                  <td className="py-2">Success</td>
+                  <td className="tabular py-2">{s.tasks}</td>
+                  <td className="tabular py-2">{s.diff == null ? "—" : `${s.diff > 0 ? "+" : ""}${(s.diff * 100).toFixed(1)} pts`}</td>
+                  <td className="tabular py-2 text-xs text-muted-foreground">{s.pairs} paired attempts: {s.candidate_only} only this passed, {s.baseline_only} only baseline passed</td>
+                  <td className="tabular py-2">{pv(s.p_value)}</td>
+                  <td className="py-2"><Pill tone={VERDICT_TONE[s.verdict]}>{s.verdict}</Pill></td>
+                  <td className="py-2 text-xs text-muted-foreground">{s.method}</td>
+                </tr>,
+              ];
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">p-values are not adjusted for multiple comparisons. With several configurations, about one comparison in twenty can look significant by chance.</p>
+    </Panel>
   );
 }
 
@@ -362,7 +419,7 @@ function RunsTable({ runs, onInspect }: { runs: any[]; onInspect: (id: number) =
                 <td className="py-2"><span className="font-mono text-xs text-muted-foreground">{r.task_key}</span> {r.task_name}</td>
                 <td className="py-2 text-xs">{r.arm}</td>
                 <td className="tabular py-2">{r.repetition}</td>
-                <td className="py-2"><StatusPill status={r.status} />{r.failure_type && <div className="text-[11px] text-muted-foreground">{label(r.failure_type)}</div>}{r.grading_confidence === "judge_low_confidence" && <div className="text-[11px] text-warning">local judge</div>}</td>
+                <td className="py-2"><StatusPill status={r.status} />{r.failure_type && <div className="text-[11px] text-muted-foreground">{label(r.failure_type)}</div>}{r.grading_confidence === "judge_low_confidence" && <div className="text-[11px] text-warning">local judge</div>}{r.grading_confidence === "grading_failed" && <div className="text-[11px] text-warning">grading failed</div>}</td>
                 <td className="tabular py-2">{r.quality_score == null ? "—" : (r.quality_score * 100).toFixed(0)}</td>
                 <td className="tabular py-2">{secs(r.latency_ms)}</td>
                 <td className="tabular py-2">{num(r.input_tokens + r.output_tokens)}</td>
@@ -378,69 +435,17 @@ function RunsTable({ runs, onInspect }: { runs: any[]; onInspect: (id: number) =
 }
 
 function RunInspector({ runId, onClose }: { runId: number; onClose: () => void }) {
-  const { data, error } = useApi<any>(`/api/runs/${runId}`);
-  const [open, setOpen] = useState<number | null>(null);
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
-      <div className="h-full w-full max-w-2xl overflow-y-auto border-l bg-background p-5 shadow-2xl" onClick={(ev) => ev.stopPropagation()} role="dialog" aria-label="Run inspector">
-        <div className="mb-4 flex items-start justify-between">
+      <div className="h-full w-full max-w-3xl overflow-y-auto border-l bg-background p-5 shadow-2xl" onClick={(ev) => ev.stopPropagation()} role="dialog" aria-label="Run inspector">
+        <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 className="font-heading text-lg font-semibold">Run {runId}</h2>
-            {data && <p className="text-sm text-muted-foreground">{data.task_key} {data.task_name} · {data.arm} · repetition {data.repetition}</p>}
+            <Link href={`/traces/${runId}`} className="text-xs text-primary hover:underline">Open the full trace page</Link>
           </div>
           <button onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-secondary"><X className="size-4" /></button>
         </div>
-        <ErrorNote error={error} />
-        {!data ? <Loading /> : (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2"><StatusPill status={data.status} />{data.failure_type && <Pill tone="danger">{label(data.failure_type)}</Pill>}{data.grading_confidence && <Pill>{label(data.grading_confidence)}</Pill>}{data.data_source === "demo" && <SimulatedBadge />}</div>
-            <div className="grid grid-cols-4 gap-3 rounded-lg border p-3">
-              <Stat label="Latency" value={secs(data.latency_ms)} /><Stat label="Tokens" value={num(data.input_tokens + data.output_tokens)} />
-              <Stat label="Cost" value={data.cost_usd == null ? "Unpriced" : usd(data.cost_usd)} /><Stat label="Retries" value={data.retries} />
-            </div>
-            {data.error && <div className="rounded-md bg-destructive/8 p-2 text-xs text-destructive">{data.error}</div>}
-            <section>
-              <h3 className="mb-1 text-sm font-medium">Task</h3>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-[11.5px] text-muted-foreground">{data.task.description}</pre>
-            </section>
-            <section>
-              <h3 className="mb-1 text-sm font-medium">Evaluation</h3>
-              <ul className="space-y-1 text-xs">
-                {data.evaluations.map((v: any, i: number) => (
-                  <li key={i} className="flex items-center justify-between gap-2 rounded bg-card px-2 py-1.5">
-                    <span>{label(v.method)} · {label(v.dimension)}{v.evaluator_model && <span className="text-muted-foreground"> ({v.evaluator_model})</span>}</span>
-                    <span className="tabular">{v.score == null ? "n/a" : v.dimension === "primary" || v.method === "semantic" ? v.score.toFixed(2) : v.score}{v.passed != null && (v.passed ? " ✓" : " ✗")}</span>
-                  </li>
-                ))}
-              </ul>
-              {data.evaluations.find((v: any) => v.dimension === "primary")?.details && (
-                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-[11px] text-muted-foreground">{JSON.stringify(data.evaluations.find((v: any) => v.dimension === "primary").details, null, 2)}</pre>
-              )}
-            </section>
-            <section>
-              <h3 className="mb-1 text-sm font-medium">Agent steps</h3>
-              <ul className="space-y-1.5">
-                {data.traces.map((t: any, i: number) => (
-                  <li key={i} className="rounded-md border">
-                    <button className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(open === i ? null : i)}>
-                      <span><span className="mr-2 text-xs text-muted-foreground">stage {t.stage_index + 1}</span>{label(t.agent_role)}</span>
-                      <span className="tabular flex items-center gap-3 text-xs text-muted-foreground">{secs(t.latency_ms)} · {num(t.input_tokens + t.output_tokens)} tok <StatusPill status={t.status === "completed" ? "succeeded" : "failed"} /></span>
-                    </button>
-                    {open === i && (
-                      <div className="space-y-2 border-t p-3 text-xs">
-                        {t.input_messages?.length > 0 && t.input_messages.map((m: any, j: number) => (
-                          <div key={j}><div className="mb-0.5 text-muted-foreground">{m.role} input</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-card p-2 font-mono text-[11px]">{m.content}</pre></div>
-                        ))}
-                        <div><div className="mb-0.5 text-muted-foreground">output</div><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-card p-2 font-mono text-[11px]">{t.output}</pre></div>
-                        {t.error && <p className="text-destructive">{t.error}</p>}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </div>
-        )}
+        <RunView id={runId} compact />
       </div>
     </div>
   );

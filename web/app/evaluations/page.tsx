@@ -11,6 +11,7 @@ const CONF: Record<string, { t: "success" | "info" | "warning"; l: string }> = {
   judge_independent: { t: "info", l: "independent judge" },
   judge_low_confidence: { t: "warning", l: "local judge, low confidence" },
   self_judged: { t: "warning", l: "self-judged" },
+  grading_failed: { t: "warning", l: "grading failed" },
 };
 
 export default function EvaluationsPage() {

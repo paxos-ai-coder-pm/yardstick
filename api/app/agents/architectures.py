@@ -144,25 +144,91 @@ BUILTINS = {
 }
 
 
+NAME_RE = __import__("re").compile(r"^[a-z][a-z0-9_]{0,39}$")
+MAX_AGENTS = 16
+
+
+def stages_from_graph(roles: list[dict]) -> list[list[str]]:
+    """Topological levels: agents whose dependencies have all run share a stage and run in
+    parallel; a chain of dependencies runs in sequence. Raises ValueError on a cycle."""
+    names = [r["name"] for r in roles]
+    deps = {r["name"]: [d for d in r.get("depends_on", []) if d in names] for r in roles}
+    level: dict[str, int] = {}
+    visiting: set[str] = set()
+
+    def depth(n: str) -> int:
+        if n in level:
+            return level[n]
+        if n in visiting:
+            raise ValueError(f"The workflow has a cycle through {n}")
+        visiting.add(n)
+        level[n] = 1 + max((depth(d) for d in deps[n]), default=-1)
+        visiting.discard(n)
+        return level[n]
+
+    for n in names:
+        depth(n)
+    out: list[list[str]] = [[] for _ in range(max(level.values(), default=-1) + 1)]
+    for n in names:
+        out[level[n]].append(n)
+    return out
+
+
 def validate_spec(spec: dict) -> list[str]:
     """Return a list of problems with a custom architecture spec; empty if valid."""
     problems: list[str] = []
-    roles = {r.get("name") for r in spec.get("roles", [])}
+    role_list = spec.get("roles", [])
+    roles = {r.get("name") for r in role_list}
     if not roles:
         return ["Architecture has no agents."]
+    if len(role_list) > MAX_AGENTS:
+        problems.append(f"At most {MAX_AGENTS} agents.")
+    if len(roles) != len(role_list):
+        problems.append("Agent names must be unique.")
+    for r in role_list:
+        n = r.get("name") or ""
+        if not NAME_RE.match(n):
+            problems.append(f"Agent name '{n}' must start with a letter and use only lowercase letters, digits and _.")
+        if not (r.get("system") or "").strip():
+            problems.append(f"{n} needs a prompt that describes its responsibility.")
+        for d in r.get("depends_on", []):
+            if d not in roles:
+                problems.append(f"{n} depends on {d}, which doesn't exist.")
+        if r.get("max_retries") is not None and not 0 <= int(r["max_retries"]) <= 5:
+            problems.append(f"{n}: retry limit must be between 0 and 5.")
+        if r.get("max_tokens") is not None and not 16 <= int(r["max_tokens"]) <= 8192:
+            problems.append(f"{n}: max tokens must be between 16 and 8192.")
+        if r.get("budget_usd") is not None and float(r["budget_usd"]) <= 0:
+            problems.append(f"{n}: budget must be more than $0, or blank for no limit.")
+        c = r.get("condition")
+        if c and c.get("type", "always") != "always":
+            if c.get("type") not in ("if_contains", "if_not_contains"):
+                problems.append(f"{n}: unknown condition type {c.get('type')}.")
+            elif c.get("role") not in r.get("depends_on", []):
+                problems.append(f"{n}: its condition must check an agent it depends on.")
+            elif not (c.get("text") or "").strip():
+                problems.append(f"{n}: its condition needs text to look for.")
     staged: list[str] = [r for stage in spec.get("stages", []) for r in stage]
     if sorted(staged) != sorted(roles):
         problems.append("Every agent must appear in exactly one stage.")
     seen: set[str] = set()
     for stage in spec.get("stages", []):
         for name in stage:
-            role = next((r for r in spec["roles"] if r.get("name") == name), None)
+            role = next((r for r in role_list if r.get("name") == name), None)
             if role is None:
                 continue
             for dep in role.get("depends_on", []):
                 if dep not in seen:
                     problems.append(f"{name} depends on {dep}, which has not run by that stage.")
         seen.update(stage)
-    if spec.get("final_role") not in roles:
+    final = spec.get("final_role")
+    if final not in roles:
         problems.append("final_role must name one of the agents.")
+    else:
+        used = {d for r in role_list for d in r.get("depends_on", [])}
+        for r in role_list:
+            if r.get("name") != final and r.get("name") not in used:
+                problems.append(f"{r.get('name')}'s output isn't used by any agent, and it isn't the final agent.")
+        if (next(r for r in role_list if r.get("name") == final).get("condition") or {}).get("type", "always") != "always":
+            problems.append("The final agent can't be conditional: every run needs a final answer.")
     return problems

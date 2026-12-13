@@ -328,13 +328,38 @@ def run_dict(r: ExperimentRun, full: bool = False) -> dict:
          "cost_verified": r.cost_verified, "retries": r.retries, "failure_type": r.failure_type, "error": r.error,
          "data_source": r.data_source}
     if full:
+        from ..failures import TAXONOMY
+
+        exp = r.arm.experiment
+        d["experiment"] = {"id": exp.id, "name": exp.name, "status": exp.status,
+                           "replay_of_run": (exp.config or {}).get("replay_of_run")}
+        d["provider"], d["model"] = r.arm.provider_key, r.arm.model_id
+        d["architecture"] = r.arm.agent_configuration.architecture
+        d["agent_configuration_id"] = r.arm.agent_configuration_id
+        d["spec"] = (r.arm.config_snapshot or {}).get("spec")
+        d["params"] = (exp.config or {}).get("params", {})
+        d["started_at"] = r.started_at.isoformat() if r.started_at else None
+        d["finished_at"] = r.finished_at.isoformat() if r.finished_at else None
         d["final_output"] = r.final_output
         d["task"] = {"description": r.task.description, "acceptance_criteria": r.task.acceptance_criteria,
-                     "eval_method": r.task.eval_method}
-        d["traces"] = [{"agent_role": t.agent_role, "stage_index": t.stage_index, "status": t.status, "model": t.model,
+                     "eval_method": r.task.eval_method, "reference_answer": r.task.reference_answer,
+                     "expected_outcome": r.task.expected_outcome}
+        d["traces"] = [{"agent_role": t.agent_role, "stage_index": t.stage_index, "step_index": t.step_index,
+                        "status": t.status, "model": t.model,
                         "depends_on": t.depends_on, "input_messages": t.input_messages, "output": t.output,
                         "input_tokens": t.input_tokens, "output_tokens": t.output_tokens, "cost_usd": t.cost_usd,
-                        "latency_ms": t.latency_ms, "attempts": t.attempts, "error": t.error} for t in r.traces]
+                        "cached_input_tokens": t.cached_input_tokens, "reasoning_tokens": t.reasoning_tokens,
+                        "latency_ms": t.latency_ms, "attempts": t.attempts, "error": t.error,
+                        "failure_type": t.failure_type, "attempt_log": t.attempt_log or [],
+                        "started_offset_ms": t.started_offset_ms, "finished_offset_ms": t.finished_offset_ms}
+                       for t in r.traces]
+        a = r.analysis
+        d["analysis"] = None if a is None else {
+            "failure_type": a.failure_type, "label": TAXONOMY.get(a.failure_type, (a.failure_type,))[0],
+            "source": a.source, "agent_role": a.agent_role, "stage_index": a.stage_index, "location": a.location,
+            "observed": a.observed, "probable_cause": a.probable_cause, "corrective_action": a.corrective_action,
+            "classifier_version": a.classifier_version, "ai_explanation": a.ai_explanation, "ai_model": a.ai_model,
+            "ai_cost_usd": a.ai_cost_usd, "ai_created_at": a.ai_created_at.isoformat() if a.ai_created_at else None}
         d["evaluations"] = [{"method": v.method, "dimension": v.dimension, "score": v.score, "passed": v.passed,
                              "confidence": v.confidence, "evaluator_model": v.evaluator_model, "details": v.details}
                             for v in r.evaluations]

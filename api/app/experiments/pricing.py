@@ -24,6 +24,7 @@ class Price:
     output_per_mtok: float
     verified: bool
     source_note: str
+    cached_input_per_mtok: float | None = None
 
 
 def current_price(db: Session, provider_key: str, model_id: str) -> Price | None:
@@ -39,13 +40,17 @@ def current_price(db: Session, provider_key: str, model_id: str) -> Price | None
     ).scalar_one_or_none()
     if row is None or row.input_per_mtok is None or row.output_per_mtok is None:
         return None
-    return Price(row.input_per_mtok, row.output_per_mtok, row.verified, row.source_note)
+    return Price(row.input_per_mtok, row.output_per_mtok, row.verified, row.source_note, row.cached_input_per_mtok)
 
 
-def cost_of(price: Price | None, input_tokens: int, output_tokens: int) -> float | None:
+def cost_of(price: Price | None, input_tokens: int, output_tokens: int, cached_input_tokens: int = 0) -> float | None:
+    """API fee. Cached input tokens are part of input_tokens; they're billed at the cached
+    rate when the provider has one, otherwise at the full input rate."""
     if price is None:
         return None
-    return (input_tokens * price.input_per_mtok + output_tokens * price.output_per_mtok) / 1_000_000
+    cached = min(cached_input_tokens or 0, input_tokens) if price.cached_input_per_mtok is not None else 0
+    return ((input_tokens - cached) * price.input_per_mtok + cached * (price.cached_input_per_mtok or 0)
+            + output_tokens * price.output_per_mtok) / 1_000_000
 
 
 @dataclass

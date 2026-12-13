@@ -24,7 +24,7 @@ def test_numeric_uses_text_after_final_answer():
     assert numeric("I first thought 7.\nFINAL ANSWER: 3", {"value": 3, "tolerance": 0}).passed
     assert not numeric("FINAL ANSWER: 4", {"value": 3, "tolerance": 0.5}).passed
     r = numeric("FINAL ANSWER: not sure", {"value": 3})
-    assert r.failure_type == "invalid_format"
+    assert r.failure_type == "invalid_output_format"
 
 
 def test_numeric_handles_currency_and_commas():
@@ -38,7 +38,7 @@ def test_exact_match_normalizes_case_and_punctuation():
 
 def test_json_schema_reports_invalid_json():
     r = json_schema("FINAL ANSWER: {not json", {"schema": {"type": "object"}})
-    assert not r.passed and r.failure_type == "invalid_format"
+    assert not r.passed and r.failure_type == "invalid_output_format"
 
 
 def test_json_schema_partial_credit():
@@ -58,7 +58,7 @@ SETUP = "CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1),(2);"
 def test_sql_rejects_anything_but_one_select():
     for q in ["DROP TABLE t", "SELECT 1; DROP TABLE t", "DELETE FROM t", "UPDATE t SET x = 0"]:
         r = sql_result(f"```sql\n{q}\n```", {"setup": SETUP, "expected": [[1]]})
-        assert not r.passed and r.failure_type == "invalid_format", q
+        assert not r.passed and r.failure_type == "invalid_output_format", q
 
 
 def test_sql_compares_rows():

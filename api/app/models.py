@@ -1,7 +1,7 @@
 """Database models.
 
-Phase 1 builds the entities the MVP needs. Entities from the spec that belong
-to later phases (failure records, recommendations, human reviews, reports,
+Phase 1 built the entities the MVP needs; Phase 2 adds failure analyses, saved
+financial scenarios and reports. Entities for later phases (human reviews,
 imported runs) get their tables in the phase that uses them.
 
 Every run carries a data_source of "live", "demo" or "imported" so the three
@@ -223,7 +223,7 @@ class ExperimentRun(Base):
     retries: Mapped[int] = mapped_column(Integer, default=0)
     success: Mapped[bool | None] = mapped_column(Boolean)
     quality_score: Mapped[float | None] = mapped_column(Float)
-    # deterministic | judge_independent | judge_low_confidence | self_judged
+    # deterministic | judge_independent | judge_low_confidence | self_judged | grading_failed
     grading_confidence: Mapped[str | None] = mapped_column(String(30))
     failure_type: Mapped[str | None] = mapped_column(String(50))
     error: Mapped[str | None] = mapped_column(Text)
@@ -232,6 +232,7 @@ class ExperimentRun(Base):
     task: Mapped[BenchmarkTask] = relationship()
     traces: Mapped[list["ExecutionTrace"]] = relationship(back_populates="run", order_by="ExecutionTrace.step_index")
     evaluations: Mapped[list["EvaluationResult"]] = relationship(back_populates="run")
+    analysis: Mapped["FailureAnalysis | None"] = relationship(back_populates="run", uselist=False)
 
 
 class ExecutionTrace(Base):
@@ -254,6 +255,14 @@ class ExecutionTrace(Base):
     latency_ms: Mapped[float] = mapped_column(Float, default=0)
     attempts: Mapped[int] = mapped_column(Integer, default=1)
     error: Mapped[str | None] = mapped_column(Text)
+    failure_type: Mapped[str | None] = mapped_column(String(50))
+    cached_input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    # One entry per provider call: timing, tokens, outcome, error. Retry history.
+    attempt_log: Mapped[list] = mapped_column(JSON, default=list)
+    # Offsets from the start of the run, for the timeline. None on runs recorded before Phase 2.
+    started_offset_ms: Mapped[float | None] = mapped_column(Float)
+    finished_offset_ms: Mapped[float | None] = mapped_column(Float)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     run: Mapped[ExperimentRun] = relationship(back_populates="traces")
@@ -366,4 +375,56 @@ class AuditLog(Base):
     entity: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[int | None] = mapped_column(Integer)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FailureAnalysis(Base):
+    """Why a run failed. `observed` and the rule-based cause come only from recorded data
+    (errors, grader output, traces). `ai_explanation` is model-written and kept apart."""
+
+    __tablename__ = "failure_analyses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("experiment_runs.id"), unique=True)
+    failure_type: Mapped[str] = mapped_column(String(50))
+    source: Mapped[str] = mapped_column(String(20))  # provider | runner | grader | judge | communication
+    agent_role: Mapped[str | None] = mapped_column(String(50))
+    stage_index: Mapped[int | None] = mapped_column(Integer)
+    location: Mapped[str] = mapped_column(String(300), default="")
+    observed: Mapped[list] = mapped_column(JSON, default=list)  # evidence lines, each from recorded data
+    probable_cause: Mapped[str] = mapped_column(Text, default="")
+    corrective_action: Mapped[str] = mapped_column(Text, default="")
+    classifier_version: Mapped[int] = mapped_column(Integer, default=1)
+    ai_explanation: Mapped[str | None] = mapped_column(Text)
+    ai_model: Mapped[str | None] = mapped_column(String(200))
+    ai_cost_usd: Mapped[float | None] = mapped_column(Float)
+    ai_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    run: Mapped[ExperimentRun] = relationship(back_populates="analysis")
+
+
+class FinancialScenario(Base):
+    """A saved set of ROI assumptions, tied to the experiment whose measurements it uses."""
+
+    __tablename__ = "financial_scenarios"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    experiment_id: Mapped[int | None] = mapped_column(ForeignKey("experiments.id"))
+    baseline_arm_id: Mapped[int | None] = mapped_column(ForeignKey("experiment_arms.id"))
+    candidate_arm_id: Mapped[int | None] = mapped_column(ForeignKey("experiment_arms.id"))
+    assumptions: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Report(Base):
+    """A generated executive report. `content` is the assembled report, so an export always
+    matches what was previewed, even if the experiment later changes."""
+
+    __tablename__ = "reports"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(300))
+    experiment_id: Mapped[int] = mapped_column(ForeignKey("experiments.id"))
+    scenario_id: Mapped[int | None] = mapped_column(ForeignKey("financial_scenarios.id"))
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    data_source: Mapped[str] = mapped_column(String(10), default="live")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

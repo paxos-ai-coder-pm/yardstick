@@ -36,4 +36,4 @@ async def test_infinite_loop_is_stopped():
 
 async def test_missing_code_block():
     r = await unit_tests("no code here", {"tests": ["assert True"]})
-    assert r.failure_type == "invalid_format"
+    assert r.failure_type == "invalid_output_format"
