@@ -47,8 +47,10 @@ def safe_div(a: float | None, b: float | None) -> float | None:
     return a / b
 
 
-def run_metrics(runs: list[dict], full_ci: bool = False) -> dict:
-    """full_ci adds bootstrap CIs for cost per success and P50 latency (slower; used in comparisons)."""
+def run_metrics(runs: list[dict], full_ci: bool = False, ci: bool | str = True) -> dict:
+    """full_ci adds bootstrap CIs for cost per success and P50 latency (slower; used in comparisons).
+    ci=False skips the success and quality CIs too, and ci="success" keeps only the success CI, for
+    summaries that don't show the others."""
     attempted = [r for r in runs if r["status"] in ATTEMPTED]
     headline = [r for r in attempted if r["grading_confidence"] not in LOW_CONFIDENCE]
     low_conf = [r for r in attempted if r["grading_confidence"] in LOW_CONFIDENCE]
@@ -68,9 +70,9 @@ def run_metrics(runs: list[dict], full_ci: bool = False) -> dict:
         "low_confidence_runs": len(low_conf),
         "successes": successes_all,
         "success_rate": float(np.mean(succ)) if succ else None,
-        "success_rate_ci": bootstrap_ci(succ),
+        "success_rate_ci": bootstrap_ci(succ) if ci else None,
         "quality": float(np.mean(qual)) if qual else None,
-        "quality_ci": bootstrap_ci(qual),
+        "quality_ci": bootstrap_ci(qual) if ci is True else None,
         "total_cost_usd": total_cost,
         "cost_complete": cost_known,
         "cost_verified": all(r["cost_verified"] for r in attempted) if attempted else True,
@@ -100,8 +102,16 @@ def run_metrics(runs: list[dict], full_ci: bool = False) -> dict:
 
 def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
     f = f or {}
+    # Only the columns metrics need: run rows also hold final outputs and errors, which can be large.
+    R, A, T, E = ExperimentRun, ExperimentArm, BenchmarkTask, Experiment
+    cols = (R.id, E.id.label("experiment_id"), E.name.label("experiment"), A.id.label("arm_id"), A.label.label("arm"),
+            A.provider_key.label("provider"), A.model_id.label("model"), AgentConfiguration.architecture,
+            T.id.label("task_id"), T.category, T.difficulty, R.status, R.success, R.quality_score,
+            R.grading_confidence, R.latency_ms, R.cost_usd, R.cost_verified, R.input_tokens, R.output_tokens,
+            R.retries, R.failure_type, R.repetition, R.cost_basis, R.source_system, R.reported_cost_usd,
+            R.finished_at, R.started_at, E.created_at)
     q = (
-        select(ExperimentRun, ExperimentArm, BenchmarkTask, Experiment, AgentConfiguration.architecture)
+        select(*cols)
         .join(ExperimentArm, ExperimentArm.id == ExperimentRun.arm_id)
         .join(BenchmarkTask, BenchmarkTask.id == ExperimentRun.task_id)
         .join(Experiment, Experiment.id == ExperimentRun.experiment_id)
@@ -127,18 +137,12 @@ def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
     if f.get("date_to"):
         q = q.where(Experiment.created_at < datetime.fromisoformat(f["date_to"]).replace(tzinfo=UTC) + timedelta(days=1))
     out = []
-    for run, arm, task, exp, arch in db.execute(q):
-        out.append({
-            "id": run.id, "experiment_id": exp.id, "experiment": exp.name, "arm_id": arm.id, "arm": arm.label,
-            "provider": arm.provider_key, "model": arm.model_id, "architecture": arch, "task_id": task.id,
-            "category": task.category, "difficulty": task.difficulty, "status": run.status, "success": run.success,
-            "quality_score": run.quality_score, "grading_confidence": run.grading_confidence,
-            "latency_ms": run.latency_ms, "cost_usd": run.cost_usd, "cost_verified": run.cost_verified,
-            "input_tokens": run.input_tokens, "output_tokens": run.output_tokens, "retries": run.retries,
-            "failure_type": run.failure_type, "repetition": run.repetition, "cost_basis": run.cost_basis,
-            "source_system": run.source_system, "reported_cost_usd": run.reported_cost_usd,
-            "when": run.finished_at or run.started_at or exp.created_at,
-        })
+    for row in db.execute(q).mappings():
+        d = dict(row)
+        d["when"] = d.pop("finished_at") or d.pop("started_at", None) or d["created_at"]
+        d.pop("started_at", None)
+        d.pop("created_at")
+        out.append(d)
     return out
 
 
@@ -166,13 +170,13 @@ def pareto(points: list[dict]) -> list[str]:
 
 def dashboard(db: Session, source: str, f: dict | None = None) -> dict:
     runs = load_runs(db, source, f)
-    overall = run_metrics(runs)
+    overall = run_metrics(runs, ci="success")
     exp_ids = {r["experiment_id"] for r in runs}
 
     # Cost vs quality per arm, and the Pareto frontier.
     arm_points = []
     for arm_id, rs in _group(runs, "arm_id").items():
-        m = run_metrics(rs)
+        m = run_metrics(rs, ci=False)
         arm_points.append({"label": f"{rs[0]['experiment']} · {rs[0]['arm']}", "arm": rs[0]["arm"],
                            "model": rs[0]["model"], "architecture": rs[0]["architecture"],
                            "cost_per_success": m["cost_per_success"], "quality": m["quality"],
@@ -184,7 +188,7 @@ def dashboard(db: Session, source: str, f: dict | None = None) -> dict:
 
     leaderboard = []
     for model, rs in _group(runs, "model").items():
-        m = run_metrics(rs)
+        m = run_metrics(rs, ci="success")
         leaderboard.append({"model": model, "provider": rs[0]["provider"], **{k: m[k] for k in (
             "success_rate", "success_rate_ci", "quality", "cost_per_success", "latency_p50_ms", "latency_p95_ms",
             "attempted", "insufficient_sample")}})
@@ -192,7 +196,7 @@ def dashboard(db: Session, source: str, f: dict | None = None) -> dict:
 
     architectures = []
     for arch, rs in _group(runs, "architecture").items():
-        m = run_metrics(rs)
+        m = run_metrics(rs, ci="success")
         architectures.append({"architecture": arch, **{k: m[k] for k in (
             "success_rate", "success_rate_ci", "quality", "cost_per_success", "latency_p50_ms", "attempted",
             "retry_rate")}})
@@ -207,7 +211,7 @@ def dashboard(db: Session, source: str, f: dict | None = None) -> dict:
             weekly[(d - timedelta(days=d.weekday())).isoformat()].append(r)
     history = []
     for wk in sorted(weekly):
-        m = run_metrics(weekly[wk])
+        m = run_metrics(weekly[wk], ci=False)
         history.append({"week": wk, "success_rate": m["success_rate"], "quality": m["quality"],
                         "spend_usd": m["total_cost_usd"], "runs": m["attempted"],
                         "latency_p95_ms": m["latency_p95_ms"]})

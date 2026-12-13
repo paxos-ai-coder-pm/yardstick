@@ -1,4 +1,6 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// 127.0.0.1 rather than localhost: on Windows, localhost tries IPv6 first and each new connection to an
+// IPv4-only server waits about 200 ms before falling back.
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
 export class ApiError extends Error {
   status: number;

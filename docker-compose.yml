@@ -23,7 +23,7 @@ services:
       DATABASE_URL: postgresql+psycopg://yardstick:yardstick@postgres:5432/yardstick
       # LM Studio runs on the host machine.
       LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL_DOCKER:-http://host.docker.internal:1234/v1}
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       # The importers read these read-only mounts (see volumes below).
       LOLO_PATH: /imports/lolo
       NINETOFIVE_PATH: /imports/9to5
@@ -43,9 +43,9 @@ services:
     build:
       context: ./web
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:8000
+        NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
 

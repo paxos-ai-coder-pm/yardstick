@@ -54,6 +54,10 @@ def _filtered(q, source, experiment_id, status, failure_type, model, architectur
     return q
 
 
+def _aware(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
 @router.get("/traces")
 def traces(
     source: str = Query("live", pattern="^(demo|live|imported)$"),
@@ -150,7 +154,8 @@ def failures(
             wk = (d - timedelta(days=d.weekday())).isoformat()
             weekly[wk]["attempted"] += 1
             weekly[wk]["failed"] += r[0].status in ("failed", "budget_exhausted")
-    recent = sorted(failed, key=lambda r: (r[0].finished_at or datetime.min.replace(tzinfo=UTC)), reverse=True)[:100]
+    # SQLite returns naive datetimes; treat them as UTC so they compare with the aware fallback.
+    recent = sorted(failed, key=lambda r: _aware(r[0].finished_at or datetime.min), reverse=True)[:100]
     return {
         "attempted": attempted,
         "failed": len(failed),

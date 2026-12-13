@@ -7,7 +7,7 @@ test("steps 1-9: build, run, watch and compare a live experiment", async ({ page
   await expect(page.locator("h1", { hasText: "Dashboard" })).toBeVisible();
 
   // 2. Connect an AI provider: whichever one live runs default to (DeepSeek when its key is set).
-  const mode = await (await page.request.get(`${process.env.API_URL ?? "http://localhost:8000"}/api/mode`)).json();
+  const mode = await (await page.request.get(`${process.env.API_URL ?? "http://127.0.0.1:8000"}/api/mode`)).json();
   const names: Record<string, string> = { deepseek: "DeepSeek", anthropic: "Anthropic", lmstudio: "LM Studio" };
   await page.goto("/settings");
   const card = page.locator("div.rounded-lg").filter({ has: page.getByText(names[mode.default_provider], { exact: true }) }).first();

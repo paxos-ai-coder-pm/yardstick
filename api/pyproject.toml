@@ -27,3 +27,5 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
+markers = ["perf: response-time tests on a large database (run with -m perf)"]
+addopts = "-m 'not perf'"

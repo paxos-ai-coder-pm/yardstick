@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     # Read-only sources for the importers. Defaults assume the sibling folders in AI-projects.
     lolo_path: str = str(_PROJECTS / "loop_agent")
     ninetofive_path: str = str(_PROJECTS / "vikrants-dev-studio")
-    cors_origins: str = "http://localhost:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
 
 @lru_cache

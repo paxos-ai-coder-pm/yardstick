@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 // The browser talks to the API directly, over HTTP and a WebSocket for live runs.
-const api = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const api = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const ws = api.replace(/^http/, "ws");
 const prod = process.env.NODE_ENV === "production";
 // Next.js inlines small scripts and styles, so those need 'unsafe-inline'; dev mode also needs eval.

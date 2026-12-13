@@ -31,7 +31,12 @@ def bootstrap_ci(values: list[float], n: int = BOOTSTRAP_RESAMPLES, seed: int = 
         return None
     rng = np.random.default_rng(seed)
     arr = np.asarray(values, dtype=float)
-    means = arr[rng.integers(0, len(arr), size=(n, len(arr)))].mean(axis=1)
+    if np.isin(arr, (0.0, 1.0)).all():
+        # 0/1 outcomes (success): the mean of a resample is Binomial(n, p) / n, which gives the same
+        # bootstrap distribution without building an n-by-resamples index matrix.
+        means = rng.binomial(len(arr), arr.mean(), size=n) / len(arr)
+    else:
+        means = arr[rng.integers(0, len(arr), size=(n, len(arr)))].mean(axis=1)
     lo, hi = np.percentile(means, [2.5, 97.5])
     return float(lo), float(hi)
 
