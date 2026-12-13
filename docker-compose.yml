@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: yardstick
+      POSTGRES_PASSWORD: yardstick
+      POSTGRES_DB: yardstick
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yardstick"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./api
+    env_file: [.env]
+    environment:
+      DATABASE_URL: postgresql+psycopg://yardstick:yardstick@postgres:5432/yardstick
+      # LM Studio runs on the host machine.
+      LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL_DOCKER:-http://host.docker.internal:1234/v1}
+      CORS_ORIGINS: http://localhost:3000
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["8000:8000"]
+    # The code sandbox starts throwaway containers through the host's Docker.
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  web:
+    build: ./web
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

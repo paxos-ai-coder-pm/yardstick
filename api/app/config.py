@@ -1,0 +1,33 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://yardstick:yardstick@localhost:5432/yardstick"
+
+    anthropic_api_key: str | None = None
+    openai_api_key: str | None = None
+    lmstudio_base_url: str = "http://localhost:1234/v1"
+
+    # Default live models. LM Studio is used when no Anthropic key is set.
+    default_local_model: str = "google/gemma-3-4b"
+    default_local_judge: str = "openai/gpt-oss-20b"
+    default_embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
+
+    # Budget defaults. Users can change them in Settings; stored values win.
+    experiment_cap_usd: float = 2.0
+    monthly_cap_usd: float = 20.0
+    confirm_threshold_usd: float = 0.50
+
+    sandbox_image: str = "python:3.12-slim"
+    worker_enabled: bool = True
+    seed_demo_data: bool = True
+    cors_origins: str = "http://localhost:3000"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

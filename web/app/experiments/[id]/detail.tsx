@@ -1,0 +1,438 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Archive, ArrowLeft, Copy, Download, Pause, Play, Square, X } from "lucide-react";
+import { AgentGraph, type AgentState } from "@/components/agent-graph";
+import { base, Chart, useChartTheme } from "@/components/chart";
+import { EstimateView } from "@/components/estimate-view";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Empty, ErrorNote, Loading, PageHeader, Panel, Pill, SimulatedBadge, Stat, StatusPill } from "@/components/ui-bits";
+import { API_URL, ApiError, post, wsUrl, type ArchSpec, type Experiment, type RunMetrics } from "@/lib/api";
+import { ARCH_NAMES, ciPct, date, label, num, pct, secs, usd } from "@/lib/format";
+import { useApi } from "@/lib/use-api";
+import { cn } from "@/lib/utils";
+
+const ACTIVE = ["running", "queued"];
+
+export function ExperimentDetail({ id }: { id: number }) {
+  const router = useRouter();
+  const exp = useApi<Experiment>(`/api/experiments/${id}`);
+  const isActive = !!exp.data && ACTIVE.includes(exp.data.status);
+  const runs = useApi<any[]>(`/api/experiments/${id}/runs`, isActive ? 4000 : undefined);
+  const cmp = useApi<any>(`/api/experiments/${id}/comparison`, isActive ? 8000 : undefined);
+  const [tab, setTab] = useState<"live" | "compare" | "runs">("live");
+  const [inspect, setInspect] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const live = useLiveEvents(id, isActive, () => { exp.refresh(); runs.refresh(); cmp.refresh(); });
+
+  useEffect(() => {
+    if (!isActive) return;
+    const t = setInterval(exp.refresh, 4000);
+    return () => clearInterval(t);
+  }, [isActive, exp.refresh]);
+
+  useEffect(() => {
+    if (exp.data && !ACTIVE.includes(exp.data.status) && (runs.data?.length ?? 0) > 0 && tab === "live" && !live.current) setTab("compare");
+    // only on first load
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exp.data?.id]);
+
+  if (exp.error) return <ErrorNote error={exp.error} />;
+  if (!exp.data) return <Loading label="Loading the experiment" />;
+  const e = exp.data;
+  const counts = e.run_counts ?? {};
+  const finished = Object.entries(counts).filter(([s]) => !["pending", "running"].includes(s)).reduce((a, [, n]) => a + n, 0);
+  const total = e.total_runs ?? 0;
+  const demo = e.data_source === "demo";
+
+  async function act(action: string, body?: unknown) {
+    setBusy(true);
+    try {
+      const r = await post<any>(`/api/experiments/${id}/${action}`, body ?? {});
+      if (action === "duplicate") {
+        toast.success("Copied as a new draft");
+        router.push(`/experiments/${r.id}`);
+        return;
+      }
+      if (action === "archive") toast.success(r.archived ? "Archived" : "Restored");
+      await exp.refresh();
+      runs.refresh();
+    } catch (err) {
+      const ae = err as ApiError;
+      const d = ae.detail as any;
+      if (ae.status === 409 && d?.needs_confirmation) setConfirm(d.estimate);
+      else toast.error(ae.message + (d?.reasons ? ": " + d.reasons.join(" ") : ""));
+      exp.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <Link href="/experiments" className="mb-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3.5" /> Experiments</Link>
+      <PageHeader
+        title={e.name}
+        description={e.hypothesis || e.description || undefined}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {demo && <SimulatedBadge />}
+            <StatusPill status={e.status} />
+            {e.status === "draft" && !demo && <Button size="sm" onClick={() => act("start")} disabled={busy}><Play /> Start</Button>}
+            {ACTIVE.includes(e.status) && <Button size="sm" variant="outline" onClick={() => act("pause")} disabled={busy}><Pause /> Pause</Button>}
+            {e.status === "paused" && <Button size="sm" onClick={() => act("resume")} disabled={busy}><Play /> Resume</Button>}
+            {["draft", "queued", "running", "paused"].includes(e.status) && !demo && <Button size="sm" variant="outline" onClick={() => act("cancel")} disabled={busy}><Square /> Cancel</Button>}
+            <Button size="sm" variant="outline" onClick={() => act("duplicate")} disabled={busy}><Copy /> Duplicate</Button>
+            {!ACTIVE.includes(e.status) && <Button size="sm" variant="ghost" onClick={() => act("archive")} disabled={busy}><Archive /> {e.archived ? "Restore" : "Archive"}</Button>}
+            <a className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[0.8rem] text-muted-foreground hover:text-foreground" href={`${API_URL}/api/experiments/${id}/export?format=json`}><Download className="size-3.5" /> JSON</a>
+            <a className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[0.8rem] text-muted-foreground hover:text-foreground" href={`${API_URL}/api/experiments/${id}/export?format=csv`}><Download className="size-3.5" /> CSV</a>
+          </div>
+        }
+      />
+      {e.status_note && <div className="mb-4 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning">{e.status_note}</div>}
+
+      <div className="mb-4 grid grid-cols-2 gap-4 rounded-xl border bg-card p-4 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Progress" value={`${finished} / ${total || "—"}`} sub={<div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-secondary"><div className="h-full bg-primary transition-all" style={{ width: `${total ? (finished / total) * 100 : 0}%` }} /></div>} />
+        <Stat label="Succeeded" value={num(counts.succeeded ?? 0)} tone="success" />
+        <Stat label="Failed" value={num((counts.failed ?? 0) + (counts.budget_exhausted ?? 0))} tone={(counts.failed ?? 0) ? "danger" : undefined} />
+        <Stat label="Spent" value={usd(e.spent_usd ?? 0, 4)} sub={e.config?.max_cost_usd != null ? `limit ${usd(e.config.max_cost_usd)}` : undefined} />
+        <Stat label="Repetitions" value={e.config?.repetitions ?? "—"} sub={`${e.config?.task_ids?.length ?? "?"} tasks · ${e.arms.length} arms`} />
+        <Stat label="Created" value={<span className="text-sm">{date(e.created_at)}</span>} sub={e.dataset ?? undefined} />
+      </div>
+
+      {e.status === "draft" && e.estimate && (
+        <Panel title="Pre-run estimate" className="mb-4 max-w-md"><EstimateView e={e.estimate} /></Panel>
+      )}
+
+      <div className="mb-4 inline-flex rounded-lg border bg-card p-0.5 text-sm" role="tablist">
+        {([["live", "Live execution"], ["compare", "Comparison"], ["runs", `Runs (${runs.data?.length ?? 0})`]] as const).map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("rounded-md px-3 py-1", tab === k ? "bg-secondary" : "text-muted-foreground hover:text-foreground")}>{l}</button>
+        ))}
+      </div>
+
+      {tab === "live" && <LivePanel e={e} live={live} runs={runs.data ?? []} onInspect={setInspect} />}
+      {tab === "compare" && <Comparison data={cmp.data} e={e} />}
+      {tab === "runs" && <RunsTable runs={runs.data ?? []} onInspect={setInspect} />}
+
+      {inspect !== null && <RunInspector runId={inspect} onClose={() => setInspect(null)} />}
+
+      <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm a paid run</DialogTitle>
+            <DialogDescription>Estimated at {usd(confirm?.cost_usd)}, above your {usd(confirm?.caps?.confirm_threshold_usd)} confirmation threshold.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirm(null)}>Not now</Button>
+            <Button onClick={() => { setConfirm(null); act("start", { confirm: true }); }}>Run it</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ---------------- live events ---------------- */
+
+type LiveRun = { runId: number; arm?: string; task?: string; spec?: ArchSpec; agents: Record<string, AgentState>; status: string };
+
+function useLiveEvents(id: number, active: boolean, onRunFinished: () => void) {
+  const [current, setCurrent] = useState<LiveRun | null>(null);
+  const [log, setLog] = useState<{ t: number; text: string; tone?: string }[]>([]);
+  const [edges, setEdges] = useState<Set<string>>(new Set());
+  const cb = useRef(onRunFinished);
+  cb.current = onRunFinished;
+
+  useEffect(() => {
+    if (!active) return;
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const runs: Record<number, LiveRun> = {};
+    const push = (text: string, tone?: string) => setLog((l) => [{ t: Date.now(), text, tone }, ...l].slice(0, 80));
+
+    function connect() {
+      ws = new WebSocket(wsUrl(`/api/experiments/${id}/ws`));
+      ws.onmessage = (m) => {
+        const ev = JSON.parse(m.data);
+        if (ev.type === "snapshot") {
+          for (const [rid, r] of Object.entries<any>(ev.runs ?? {})) {
+            if (r.status === "running") runs[+rid] = { runId: +rid, arm: r.arm, task: r.task, agents: r.agents, status: "running" };
+          }
+          return;
+        }
+        if (ev.type === "run_started") {
+          runs[ev.run_id] = { runId: ev.run_id, arm: ev.arm, task: ev.task, spec: ev.spec, agents: {}, status: "running" };
+          setCurrent({ ...runs[ev.run_id] });
+          push(`Started ${ev.task} on ${ev.arm}`);
+        } else if (ev.type === "agent_status" || ev.type === "agent_done") {
+          const r = runs[ev.run_id];
+          if (!r) return;
+          r.agents = { ...r.agents, [ev.agent]: { ...r.agents[ev.agent], ...ev } };
+          setCurrent((c) => (c && c.runId === ev.run_id ? { ...r } : c ?? { ...r }));
+          if (ev.type === "agent_done") push(`${label(ev.agent)} ${ev.status} in ${secs(ev.latency_ms)}`, ev.status === "failed" ? "danger" : undefined);
+          if (ev.status === "retrying") push(`${label(ev.agent)} retrying`, "warning");
+        } else if (ev.type === "message") {
+          const key = `${ev.from}->${ev.to}`;
+          setEdges((s) => new Set(s).add(key));
+          setTimeout(() => setEdges((s) => { const n = new Set(s); n.delete(key); return n; }), 2500);
+        } else if (ev.type === "run_finished") {
+          const r = runs[ev.run_id];
+          if (r) { r.status = ev.status; setCurrent((c) => (c && c.runId === ev.run_id ? { ...r } : c)); }
+          push(`Run ${ev.run_id} ${ev.status}${ev.failure_type ? ` (${label(ev.failure_type)})` : ""} · ${secs(ev.latency_ms)}`, ev.success ? "success" : "danger");
+          cb.current();
+        } else if (ev.type === "experiment_status") {
+          push(`Experiment ${ev.status}`);
+          cb.current();
+        }
+      };
+      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 2000); };
+    }
+    connect();
+    return () => { closed = true; clearTimeout(retry); ws?.close(); };
+  }, [id, active]);
+
+  return { current, log, edges };
+}
+
+function LivePanel({ e, live, runs, onInspect }: { e: Experiment; live: ReturnType<typeof useLiveEvents>; runs: any[]; onInspect: (id: number) => void }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const lastDone = useMemo(() => [...runs].reverse().find((r) => ["succeeded", "failed"].includes(r.status)), [runs]);
+  const finishedDetail = useApi<any>(!live.current && lastDone ? `/api/runs/${lastDone.id}` : null).data;
+
+  const cur = live.current;
+  const armSpec = (armLabel?: string) => e.arms.find((a) => a.label === armLabel)?.spec;
+  let spec: ArchSpec | undefined = cur?.spec ?? armSpec(cur?.arm);
+  let states: Record<string, AgentState> | undefined = cur?.agents;
+  let caption = cur ? `${cur.task} · ${cur.arm}` : "";
+  if (!cur && finishedDetail) {
+    spec = armSpec(finishedDetail.arm);
+    states = Object.fromEntries(finishedDetail.traces.map((t: any) => [t.agent_role, { status: t.status, latency_ms: t.latency_ms, input_tokens: t.input_tokens, output_tokens: t.output_tokens, cost_usd: t.cost_usd, error: t.error, output_preview: t.output?.slice(0, 400) }]));
+    caption = `Last finished run: ${finishedDetail.task_key} · ${finishedDetail.arm}`;
+  }
+  spec ??= e.arms[e.arms.length - 1]?.spec;
+  const sel = selected && states?.[selected];
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <Panel title="Agent execution graph" subtitle={caption || (ACTIVE.includes(e.status) ? "Waiting for the first run to start…" : "No runs yet")}
+        actions={cur && <Button size="sm" variant="ghost" onClick={() => onInspect(cur.runId)}>Inspect run</Button>}>
+        {spec ? (
+          <AgentGraph spec={spec} states={states} live={!!cur} activeEdges={live.edges} onSelect={setSelected} selected={selected} height={380} />
+        ) : <Empty title="No configuration to show" />}
+        {sel && (
+          <div className="mt-3 rounded-lg border bg-elevated/40 p-3 text-sm">
+            <div className="flex items-center justify-between"><b>{label(selected!)}</b><button onClick={() => setSelected(null)} aria-label="Close"><X className="size-4 text-muted-foreground" /></button></div>
+            <div className="tabular mt-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
+              <span>Status: {sel.status}</span><span>Latency: {secs(sel.latency_ms)}</span>
+              <span>Tokens: {num((sel.input_tokens ?? 0) + (sel.output_tokens ?? 0))}</span><span>Cost: {usd(sel.cost_usd ?? 0)}</span>
+              <span>Depends on: {spec?.roles.find((r) => r.name === selected)?.depends_on.map(label).join(", ") || "nothing"}</span>
+            </div>
+            {sel.error && <p className="mt-2 text-xs text-destructive">{sel.error}</p>}
+            {sel.output_preview && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-background/60 p-2 font-mono text-[11.5px]">{sel.output_preview}</pre>}
+          </div>
+        )}
+      </Panel>
+      <Panel title="Activity">
+        {live.log.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{ACTIVE.includes(e.status) ? "Listening for events…" : "Events appear here while the experiment runs."}</p>
+        ) : (
+          <ul className="max-h-[420px] space-y-1.5 overflow-y-auto text-xs">
+            {live.log.map((l, i) => (
+              <li key={i} className={cn("flex gap-2", l.tone === "danger" && "text-destructive", l.tone === "success" && "text-success", l.tone === "warning" && "text-warning")}>
+                <span className="tabular shrink-0 text-muted-foreground">{new Date(l.t).toLocaleTimeString()}</span><span>{l.text}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+/* ---------------- comparison ---------------- */
+
+function Comparison({ data, e }: { data: any; e: Experiment }) {
+  const t = useChartTheme();
+  if (!data) return <Loading />;
+  const arms: (RunMetrics & any)[] = data.arms;
+  if (!arms.some((a) => a.attempted)) return <Empty title="No finished runs yet">Results appear as runs finish.</Empty>;
+  const c = e.config?.constraints ?? {};
+  const checks = (a: any) => [
+    c.min_success_rate != null && { l: `Success ≥ ${pct(c.min_success_rate, 0)}`, ok: a.success_rate != null && a.success_rate >= c.min_success_rate },
+    c.min_quality != null && { l: `Quality ≥ ${(c.min_quality * 100).toFixed(0)}`, ok: a.quality != null && a.quality >= c.min_quality },
+    c.max_cost_per_success_usd != null && { l: `Cost/success ≤ ${usd(c.max_cost_per_success_usd)}`, ok: a.cost_per_success != null && a.cost_per_success <= c.max_cost_per_success_usd },
+    c.max_p95_latency_s != null && { l: `P95 ≤ ${c.max_p95_latency_s}s`, ok: a.latency_p95_ms != null && a.latency_p95_ms / 1000 <= c.max_p95_latency_s },
+  ].filter(Boolean) as { l: string; ok: boolean }[];
+
+  const b = t ? base(t) : null;
+  const option = t && b ? {
+    ...b,
+    grid: { ...b.grid, top: 16 },
+    tooltip: { ...b.tooltip, trigger: "axis" },
+    xAxis: { ...b.xAxis, type: "category", data: arms.map((a) => ARCH_NAMES[a.architecture] + "\n" + a.model) },
+    yAxis: { ...b.yAxis, type: "value", max: 1, axisLabel: { ...b.yAxis.axisLabel, formatter: (v: number) => `${Math.round(v * 100)}%` } },
+    series: [
+      { name: "Success rate", type: "bar", barMaxWidth: 36, data: arms.map((a) => a.success_rate) },
+      { name: "95% CI", type: "custom", renderItem: (_: any, api: any) => {
+          const i = api.value(0); const lo = api.coord([i, api.value(1)]); const hi = api.coord([i, api.value(2)]);
+          return { type: "group", children: [
+            { type: "line", shape: { x1: lo[0], y1: lo[1], x2: hi[0], y2: hi[1] }, style: { stroke: t.fg, lineWidth: 1.2 } },
+            { type: "line", shape: { x1: lo[0] - 5, y1: lo[1], x2: lo[0] + 5, y2: lo[1] }, style: { stroke: t.fg, lineWidth: 1.2 } },
+            { type: "line", shape: { x1: hi[0] - 5, y1: hi[1], x2: hi[0] + 5, y2: hi[1] }, style: { stroke: t.fg, lineWidth: 1.2 } },
+          ] };
+        }, data: arms.map((a, i) => a.success_rate_ci ? [i, a.success_rate_ci[0], a.success_rate_ci[1]] : [i, null, null]), z: 10 },
+    ],
+  } : null;
+
+  return (
+    <div className="space-y-4">
+      <Panel title="Configuration comparison" subtitle={data.method}>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[900px] text-sm">
+            <thead className="text-left text-xs text-muted-foreground">
+              <tr>
+                <th className="pb-2 font-normal">Configuration</th><th className="pb-2 font-normal">Success rate</th><th className="pb-2 font-normal">Quality</th>
+                <th className="pb-2 font-normal">Cost / success</th><th className="pb-2 font-normal">P50 / P95</th><th className="pb-2 font-normal">Tokens</th>
+                <th className="pb-2 font-normal">Failures</th><th className="pb-2 font-normal">Retries</th><th className="pb-2 font-normal">Constraints</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y align-top">
+              {arms.map((a) => (
+                <tr key={a.arm_id}>
+                  <td className="py-2.5 pr-3">
+                    <div className="font-medium">{ARCH_NAMES[a.architecture] ?? a.architecture}</div>
+                    <div className="text-xs text-muted-foreground">{a.model}</div>
+                    <div className="mt-1 flex gap-1">{a.is_baseline && <Pill tone="primary">baseline</Pill>}{a.insufficient_sample && <Pill tone="warning" title="Fewer than 10 tasks per arm. Treat differences as indicative only.">insufficient sample</Pill>}</div>
+                  </td>
+                  <td className="tabular py-2.5">{pct(a.success_rate)}<div className="text-xs text-muted-foreground">{ciPct(a.success_rate_ci) ?? "no CI"}</div>{a.vs_baseline && !a.is_baseline && a.vs_baseline.success_rate != null && <Delta v={a.vs_baseline.success_rate * 100} unit=" pts" />}</td>
+                  <td className="tabular py-2.5">{a.quality == null ? "—" : (a.quality * 100).toFixed(0)}<div className="text-xs text-muted-foreground">{a.quality_ci ? `${(a.quality_ci[0] * 100).toFixed(0)}–${(a.quality_ci[1] * 100).toFixed(0)}` : ""}</div></td>
+                  <td className="tabular py-2.5">{a.cost_complete ? usd(a.cost_per_success) : "Unpriced"}{a.vs_baseline && !a.is_baseline && a.vs_baseline.cost_per_success_pct != null && <Delta v={a.vs_baseline.cost_per_success_pct} unit="%" invert />}</td>
+                  <td className="tabular py-2.5">{secs(a.latency_p50_ms)} / {secs(a.latency_p95_ms)}{a.vs_baseline && !a.is_baseline && a.vs_baseline.latency_p50_pct != null && <Delta v={a.vs_baseline.latency_p50_pct} unit="%" invert />}</td>
+                  <td className="tabular py-2.5">{num(a.input_tokens + a.output_tokens)}</td>
+                  <td className="tabular py-2.5">{pct(a.failure_rate, 0)}<div className="text-xs text-muted-foreground">{Object.entries(a.failures).map(([k, v]) => `${label(k)} ${v}`).join(", ")}</div></td>
+                  <td className="tabular py-2.5">{pct(a.retry_rate, 0)}</td>
+                  <td className="py-2.5"><div className="flex flex-col gap-1">{checks(a).map((ch) => <Pill key={ch.l} tone={ch.ok ? "success" : "danger"}>{ch.ok ? "✓" : "✗"} {ch.l}</Pill>)}</div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {arms.some((a) => a.low_confidence_runs > 0) && <p className="mt-3 text-xs text-muted-foreground">Runs graded by a local judge are excluded from success and quality above, and counted in failures and cost.</p>}
+      </Panel>
+      <Panel title="Success rate with 95% confidence intervals"><Chart ariaLabel="Success rate by configuration with confidence intervals" option={option} height={280} /></Panel>
+    </div>
+  );
+}
+
+function Delta({ v, unit, invert = false }: { v: number; unit: string; invert?: boolean }) {
+  const good = invert ? v < 0 : v > 0;
+  return <div className={cn("text-xs", Math.abs(v) < 0.05 ? "text-muted-foreground" : good ? "text-success" : "text-destructive")}>{v > 0 ? "+" : ""}{v.toFixed(1)}{unit} vs baseline</div>;
+}
+
+/* ---------------- runs ---------------- */
+
+function RunsTable({ runs, onInspect }: { runs: any[]; onInspect: (id: number) => void }) {
+  if (!runs.length) return <Empty title="No runs yet">Runs are created when the experiment starts.</Empty>;
+  return (
+    <Panel>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[820px] text-sm">
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr><th className="pb-2 font-normal">#</th><th className="pb-2 font-normal">Task</th><th className="pb-2 font-normal">Configuration</th><th className="pb-2 font-normal">Rep</th><th className="pb-2 font-normal">Status</th><th className="pb-2 font-normal">Quality</th><th className="pb-2 font-normal">Latency</th><th className="pb-2 font-normal">Tokens</th><th className="pb-2 font-normal">Cost</th><th /></tr>
+          </thead>
+          <tbody className="divide-y">
+            {runs.map((r) => (
+              <tr key={r.id} className="hover:bg-secondary/40">
+                <td className="tabular py-2 text-muted-foreground">{r.order_index + 1}</td>
+                <td className="py-2"><span className="font-mono text-xs text-muted-foreground">{r.task_key}</span> {r.task_name}</td>
+                <td className="py-2 text-xs">{r.arm}</td>
+                <td className="tabular py-2">{r.repetition}</td>
+                <td className="py-2"><StatusPill status={r.status} />{r.failure_type && <div className="text-[11px] text-muted-foreground">{label(r.failure_type)}</div>}{r.grading_confidence === "judge_low_confidence" && <div className="text-[11px] text-warning">local judge</div>}</td>
+                <td className="tabular py-2">{r.quality_score == null ? "—" : (r.quality_score * 100).toFixed(0)}</td>
+                <td className="tabular py-2">{secs(r.latency_ms)}</td>
+                <td className="tabular py-2">{num(r.input_tokens + r.output_tokens)}</td>
+                <td className="tabular py-2">{r.cost_usd == null ? (r.status === "pending" ? "—" : "Unpriced") : usd(r.cost_usd)}</td>
+                <td className="py-2 text-right">{!["pending"].includes(r.status) && <Button size="xs" variant="ghost" onClick={() => onInspect(r.id)}>Inspect</Button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function RunInspector({ runId, onClose }: { runId: number; onClose: () => void }) {
+  const { data, error } = useApi<any>(`/api/runs/${runId}`);
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
+      <div className="h-full w-full max-w-2xl overflow-y-auto border-l bg-background p-5 shadow-2xl" onClick={(ev) => ev.stopPropagation()} role="dialog" aria-label="Run inspector">
+        <div className="mb-4 flex items-start justify-between">
+          <div>
+            <h2 className="font-heading text-lg font-semibold">Run {runId}</h2>
+            {data && <p className="text-sm text-muted-foreground">{data.task_key} {data.task_name} · {data.arm} · repetition {data.repetition}</p>}
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-secondary"><X className="size-4" /></button>
+        </div>
+        <ErrorNote error={error} />
+        {!data ? <Loading /> : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2"><StatusPill status={data.status} />{data.failure_type && <Pill tone="danger">{label(data.failure_type)}</Pill>}{data.grading_confidence && <Pill>{label(data.grading_confidence)}</Pill>}{data.data_source === "demo" && <SimulatedBadge />}</div>
+            <div className="grid grid-cols-4 gap-3 rounded-lg border p-3">
+              <Stat label="Latency" value={secs(data.latency_ms)} /><Stat label="Tokens" value={num(data.input_tokens + data.output_tokens)} />
+              <Stat label="Cost" value={data.cost_usd == null ? "Unpriced" : usd(data.cost_usd)} /><Stat label="Retries" value={data.retries} />
+            </div>
+            {data.error && <div className="rounded-md bg-destructive/8 p-2 text-xs text-destructive">{data.error}</div>}
+            <section>
+              <h3 className="mb-1 text-sm font-medium">Task</h3>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-[11.5px] text-muted-foreground">{data.task.description}</pre>
+            </section>
+            <section>
+              <h3 className="mb-1 text-sm font-medium">Evaluation</h3>
+              <ul className="space-y-1 text-xs">
+                {data.evaluations.map((v: any, i: number) => (
+                  <li key={i} className="flex items-center justify-between gap-2 rounded bg-card px-2 py-1.5">
+                    <span>{label(v.method)} · {label(v.dimension)}{v.evaluator_model && <span className="text-muted-foreground"> ({v.evaluator_model})</span>}</span>
+                    <span className="tabular">{v.score == null ? "n/a" : v.dimension === "primary" || v.method === "semantic" ? v.score.toFixed(2) : v.score}{v.passed != null && (v.passed ? " ✓" : " ✗")}</span>
+                  </li>
+                ))}
+              </ul>
+              {data.evaluations.find((v: any) => v.dimension === "primary")?.details && (
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-[11px] text-muted-foreground">{JSON.stringify(data.evaluations.find((v: any) => v.dimension === "primary").details, null, 2)}</pre>
+              )}
+            </section>
+            <section>
+              <h3 className="mb-1 text-sm font-medium">Agent steps</h3>
+              <ul className="space-y-1.5">
+                {data.traces.map((t: any, i: number) => (
+                  <li key={i} className="rounded-md border">
+                    <button className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(open === i ? null : i)}>
+                      <span><span className="mr-2 text-xs text-muted-foreground">stage {t.stage_index + 1}</span>{label(t.agent_role)}</span>
+                      <span className="tabular flex items-center gap-3 text-xs text-muted-foreground">{secs(t.latency_ms)} · {num(t.input_tokens + t.output_tokens)} tok <StatusPill status={t.status === "completed" ? "succeeded" : "failed"} /></span>
+                    </button>
+                    {open === i && (
+                      <div className="space-y-2 border-t p-3 text-xs">
+                        {t.input_messages?.length > 0 && t.input_messages.map((m: any, j: number) => (
+                          <div key={j}><div className="mb-0.5 text-muted-foreground">{m.role} input</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-card p-2 font-mono text-[11px]">{m.content}</pre></div>
+                        ))}
+                        <div><div className="mb-0.5 text-muted-foreground">output</div><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-card p-2 font-mono text-[11px]">{t.output}</pre></div>
+                        {t.error && <p className="text-destructive">{t.error}</p>}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

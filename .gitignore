@@ -1,0 +1,16 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.next/
+test-results/
+playwright-report/
+*.db
+
+# local artifacts
+/shot*.png
+/shots*.png
+*.log
+api/.env
+web/scripts/*.png

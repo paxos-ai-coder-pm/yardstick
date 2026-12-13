@@ -1,0 +1,119 @@
+"""Runs model-written Python and its unit tests in a throwaway Docker container.
+
+The container has no network, limited CPU, memory and processes, a read-only
+root filesystem and a hard time limit. The code goes in as a base64 argument,
+so nothing on the host is mounted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+
+from ..config import get_settings
+from .graders import GradeResult, code_blocks
+
+HARNESS = r'''
+import json, sys, signal
+src = {src!r}
+tests = {tests!r}
+results = []
+ns = {{}}
+try:
+    exec(compile(src, "solution.py", "exec"), ns)
+except Exception as e:
+    print(json.dumps({{"load_error": f"{{type(e).__name__}}: {{e}}"}}))
+    sys.exit(0)
+for t in tests:
+    def _alarm(*a):
+        raise TimeoutError("test timed out")
+    signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(3)
+    try:
+        exec(t, dict(ns))
+        results.append({{"test": t, "passed": True}})
+    except Exception as e:
+        results.append({{"test": t, "passed": False, "error": f"{{type(e).__name__}}: {{e}}"[:300]}})
+    finally:
+        signal.alarm(0)
+print(json.dumps({{"results": results}}))
+'''
+
+
+class SandboxUnavailable(Exception):
+    pass
+
+
+def _run_container(script: str, timeout_s: int) -> str:
+    try:
+        import docker  # type: ignore
+        from docker.errors import DockerException  # type: ignore
+    except ImportError as e:  # pragma: no cover
+        raise SandboxUnavailable("docker package not installed") from e
+    try:
+        client = docker.from_env()
+        client.ping()
+    except DockerException as e:
+        raise SandboxUnavailable(f"Docker is not reachable: {e}") from e
+
+    image = get_settings().sandbox_image
+    try:
+        client.images.get(image)
+    except DockerException:
+        client.images.pull(image)
+    encoded = base64.b64encode(script.encode()).decode()
+    container = client.containers.run(
+        image,
+        ["python", "-c", f"import base64;exec(base64.b64decode('{encoded}'))"],
+        detach=True,
+        network_disabled=True,
+        mem_limit="256m",
+        nano_cpus=1_000_000_000,
+        pids_limit=64,
+        read_only=True,
+        security_opt=["no-new-privileges"],
+        cap_drop=["ALL"],
+        user="65534:65534",
+    )
+    try:
+        status = container.wait(timeout=timeout_s)
+        logs = container.logs(stdout=True, stderr=False).decode(errors="replace")
+        if status.get("StatusCode") not in (0, None):
+            err = container.logs(stdout=False, stderr=True).decode(errors="replace")
+            return json.dumps({"load_error": f"exit {status.get('StatusCode')}: {err[-500:]}"})
+        return logs
+    except Exception as e:  # timeout from requests
+        return json.dumps({"timeout": str(e)[:200]})
+    finally:
+        try:
+            container.remove(force=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def unit_tests(output: str, cfg: dict, timeout_s: int = 30) -> GradeResult:
+    blocks = code_blocks(output, "python")
+    if not blocks:
+        return GradeResult("unit_tests", 0.0, False, {"error": "No python code block found"}, "invalid_format")
+    src = max(blocks, key=len)
+    script = HARNESS.format(src=src, tests=cfg["tests"])
+    try:
+        raw = await asyncio.to_thread(_run_container, script, timeout_s)
+    except SandboxUnavailable as e:
+        return GradeResult("unit_tests", 0.0, False, {"error": str(e)}, "tool_execution_failure")
+    try:
+        data = json.loads(raw.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError):
+        return GradeResult("unit_tests", 0.0, False, {"error": f"Unreadable sandbox output: {raw[-300:]}"},
+                           "tool_execution_failure")
+    if "timeout" in data:
+        return GradeResult("unit_tests", 0.0, False, {"error": "Sandbox time limit reached"}, "timeout")
+    if "load_error" in data:
+        return GradeResult("unit_tests", 0.0, False, {"error": data["load_error"]}, "failed_acceptance")
+    results = data["results"]
+    passed = sum(r["passed"] for r in results)
+    score = passed / len(results) if results else 0.0
+    ok = passed == len(results)
+    return GradeResult("unit_tests", score, ok, {"passed": passed, "total": len(results), "results": results},
+                       None if ok else "failed_acceptance")

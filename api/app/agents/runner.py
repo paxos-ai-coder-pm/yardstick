@@ -1,0 +1,230 @@
+"""Runs one task through an agent architecture, stage by stage.
+
+Roles inside a stage run concurrently. Each role sees the task plus the outputs
+of the roles it depends on. The runner reports every step through `on_event`
+so the UI can draw the live graph, and returns a trace per agent.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from ..providers import CompletionRequest, ProviderError
+
+
+class BudgetExhausted(Exception):
+    pass
+
+
+@dataclass
+class StepResult:
+    role: str
+    stage_index: int
+    step_index: int
+    model: str
+    depends_on: list[str]
+    messages: list[dict]
+    status: str = "completed"
+    output: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = 0.0
+    latency_ms: float = 0.0
+    attempts: int = 1
+    error: str | None = None
+    failure_type: str | None = None
+
+
+@dataclass
+class RunResult:
+    steps: list[StepResult] = field(default_factory=list)
+    final_output: str = ""
+    status: str = "completed"  # completed | failed | budget_exhausted
+    failure_type: str | None = None
+    error: str | None = None
+    latency_ms: float = 0.0
+    retries: int = 0
+
+    @property
+    def input_tokens(self) -> int:
+        return sum(s.input_tokens for s in self.steps)
+
+    @property
+    def output_tokens(self) -> int:
+        return sum(s.output_tokens for s in self.steps)
+
+    @property
+    def cost_usd(self) -> float | None:
+        costs = [s.cost_usd for s in self.steps]
+        if any(c is None for c in costs):
+            return None
+        return float(sum(costs))  # type: ignore[arg-type]
+
+
+EventFn = Callable[[dict], Awaitable[None] | None]
+CostFn = Callable[[str, int, int], float | None]  # (model, in_tokens, out_tokens) -> usd
+BudgetFn = Callable[[], Awaitable[None]]  # raises BudgetExhausted
+
+
+def build_task_prompt(task_text: str) -> str:
+    return f"TASK\n{task_text.strip()}"
+
+
+def compose_user_prompt(task_prompt: str, role: dict, outputs: dict[str, str], titles: dict[str, str]) -> str:
+    parts = [task_prompt]
+    for dep in role.get("depends_on", []):
+        parts.append(f"--- Output from {titles.get(dep, dep)} ---\n{outputs.get(dep, '').strip()}")
+    return "\n\n".join(parts)
+
+
+FINAL_RE = re.compile(r"FINAL ANSWER\s*:\s*", re.IGNORECASE)
+
+
+def extract_final_answer(text: str) -> str:
+    """Text after the last 'FINAL ANSWER:' marker, or the whole reply if there is none."""
+    matches = list(FINAL_RE.finditer(text or ""))
+    if not matches:
+        return (text or "").strip()
+    return text[matches[-1].end():].strip()
+
+
+async def _emit(on_event: EventFn | None, event: dict) -> None:
+    if on_event is None:
+        return
+    res = on_event(event)
+    if asyncio.iscoroutine(res):
+        await res
+
+
+async def run_architecture(
+    spec: dict,
+    task_text: str,
+    provider,
+    model: str,
+    *,
+    temperature: float = 0.2,
+    max_tokens: int = 512,
+    top_p: float | None = None,
+    timeout_s: float = 300.0,
+    max_retries: int = 2,
+    max_calls: int = 40,
+    cost_fn: CostFn | None = None,
+    budget_check: BudgetFn | None = None,
+    on_event: EventFn | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> RunResult:
+    roles = {r["name"]: r for r in spec["roles"]}
+    titles = {r["name"]: r.get("title", r["name"]) for r in spec["roles"]}
+    task_prompt = build_task_prompt(task_text)
+    outputs: dict[str, str] = {}
+    result = RunResult()
+    calls = 0
+    step_counter = 0
+    started = time.perf_counter()
+
+    for name in roles:
+        await _emit(on_event, {"type": "agent_status", "agent": name, "status": "waiting"})
+
+    async def run_role(name: str, stage_index: int, step_index: int) -> StepResult:
+        nonlocal calls
+        role = roles[name]
+        role_model = role.get("model") or model
+        user = compose_user_prompt(task_prompt, role, outputs, titles)
+        messages = [{"role": "system", "content": role["system"]}, {"role": "user", "content": user}]
+        step = StepResult(name, stage_index, step_index, role_model, list(role.get("depends_on", [])), messages)
+        status = "planning" if name in ("planner", "manager", "architect") else (
+            "reviewing" if "review" in name or "checker" in name or name == "tester" else "executing"
+        )
+        await _emit(on_event, {"type": "agent_status", "agent": name, "status": status})
+        attempt = 0
+        while True:
+            attempt += 1
+            if calls >= max_calls:
+                step.status, step.failure_type = "failed", "infinite_loop"
+                step.error = f"Call limit of {max_calls} reached"
+                break
+            if budget_check:
+                await budget_check()
+            calls += 1
+            try:
+                c = await provider.complete(
+                    CompletionRequest(
+                        model=role_model,
+                        system_prompt=role["system"],
+                        user_prompt=user,
+                        temperature=temperature,
+                        max_tokens=role.get("max_tokens", max_tokens),
+                        top_p=top_p,
+                        timeout_s=timeout_s,
+                    )
+                )
+                step.output = c.text
+                step.input_tokens += c.input_tokens
+                step.output_tokens += c.output_tokens
+                step.latency_ms += c.latency_ms
+                cost = cost_fn(role_model, c.input_tokens, c.output_tokens) if cost_fn else 0.0
+                step.cost_usd = None if (cost is None or step.cost_usd is None) else step.cost_usd + cost
+                if not c.text.strip():
+                    step.status, step.failure_type, step.error = "failed", "incomplete_task", "Empty response"
+                break
+            except ProviderError as e:
+                if e.retryable and attempt <= max_retries:
+                    await _emit(on_event, {"type": "agent_status", "agent": name, "status": "retrying"})
+                    await asyncio.sleep(min(2**attempt, 10))
+                    continue
+                step.status, step.failure_type, step.error = "failed", e.failure_type, str(e)
+                break
+        step.attempts = attempt
+        await _emit(
+            on_event,
+            {
+                "type": "agent_done",
+                "agent": name,
+                "status": step.status,
+                "latency_ms": step.latency_ms,
+                "input_tokens": step.input_tokens,
+                "output_tokens": step.output_tokens,
+                "cost_usd": step.cost_usd,
+                "error": step.error,
+                "output_preview": step.output[:400],
+            },
+        )
+        return step
+
+    try:
+        for stage_index, stage in enumerate(spec["stages"]):
+            if should_stop and should_stop():
+                result.status, result.failure_type, result.error = "failed", "cancelled", "Stopped by user"
+                break
+            for name in stage:
+                for dep in roles[name].get("depends_on", []):
+                    await _emit(on_event, {"type": "message", "from": dep, "to": name})
+            indices = list(range(step_counter, step_counter + len(stage)))
+            step_counter += len(stage)
+            steps = await asyncio.gather(*(run_role(n, stage_index, i) for n, i in zip(stage, indices)))
+            for s in steps:
+                outputs[s.role] = s.output
+                result.steps.append(s)
+                result.retries += s.attempts - 1
+            failed = [s for s in steps if s.status == "failed"]
+            if failed:
+                f = failed[0]
+                result.status = "failed"
+                result.failure_type = f.failure_type if len(spec["roles"]) == 1 else (
+                    f.failure_type if f.failure_type in ("timeout", "rate_limit", "api_error", "context_overflow", "infinite_loop")
+                    else "dependency_failure"
+                )
+                result.error = f"{titles[f.role]}: {f.error}"
+                break
+    except BudgetExhausted as e:
+        result.status, result.failure_type, result.error = "budget_exhausted", "budget_exhaustion", str(e)
+
+    result.latency_ms = (time.perf_counter() - started) * 1000
+    if result.status == "completed":
+        # Keep the full reply; graders extract the answer or code block they need.
+        result.final_output = outputs.get(spec["final_role"], "")
+    return result
