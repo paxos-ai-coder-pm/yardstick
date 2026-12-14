@@ -168,6 +168,6 @@ There is no Celery or Redis. Background work lives in a `jobs` table, and runs i
 | 1 | Functional MVP | Done |
 | 2 | Failure analysis, ROI calculator, statistics, custom workflows, reports | Done |
 | 3 | Optimization engine, autonomous experiments, 9to5 and LoLo importers | Done |
-| 4 | CI, full test suite, performance, security, product analytics, docs | In progress |
+| 4 | CI, full test suite, performance, security, product analytics, docs | Done |
 
 Each phase's exit check is in [`PROGRESS.md`](PROGRESS.md). Yardstick runs as one local user; multi-user sign-in is designed in the architecture document but not built.

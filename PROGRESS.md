@@ -1,6 +1,6 @@
 # Yardstick progress
 
-Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 4, polish and proof (started 2026-12-13).** Phases 1 to 3 complete.
+Spec: `AI-projects/agents-review/yardstick-spec.xml`. Current phase: **Phase 4 complete (2026-12-14).** All four phases are done. Next, per the spec: the docs session (product, business and portfolio deliverables), only when asked.
 
 ## Phase 4 plan
 
@@ -17,6 +17,34 @@ Start check: 90 backend tests pass, typecheck clean, lint 0 errors, and the demo
 | 5 | **Engineering deliverables.** `docs/architecture.md` (components, data flow, security model and the multi-user auth and access-control design), a system architecture diagram and an entity relationship diagram (Mermaid, the ERD generated from the models by a script), API documentation generated from the OpenAPI schema, and the benchmark datasets as files in `datasets/`. | - | Every item on the spec's engineering deliverables list exists and is linked from the README. |
 | 6 | **CI on GitHub Actions.** Backend tests (including the Docker sandbox tests), migrations applied to a real Postgres, perf tests and `pip-audit` on Ubuntu; lint, typecheck, build and `npm audit` for the web app; `docker compose up --build` from the checkout plus the demo and page-load browser tests; backend tests and web build on Windows. Paid browser tests stay out of CI. | 1-5 | All jobs green on GitHub. |
 | 7 | **README test from a clean clone.** Clone from GitHub into a new folder and follow the README word for word on Windows, then in Linux (WSL Ubuntu), fixing every step that doesn't work. | 6 | Both reach the demo dashboard, checked with the demo browser test against each. |
+
+## Phase 4 exit check (2026-12-14)
+
+Exit criteria: CI passes on a clean clone, and a new user can follow the README on Windows and on Linux and reach the dashboard in demo mode without help.
+
+| Criterion | How it was checked | Result |
+|---|---|---|
+| CI passes on a clean clone | GitHub Actions run [49187375641](https://github.com/paxos-ai-coder-pm/yardstick/actions/runs/49187375641) on a fresh checkout of `main`. All four jobs passed: **Backend** (105 tests including the Docker sandbox, perf tests on about 6,300 runs, migrations applied to Postgres 17 with `alembic check` finding no drift, generated docs current, `pip-audit` clean), **Web** (lint 0 errors, typecheck, production build, `npm audit` clean), **Docker Compose and browser tests** (`cp .env.example .env`, `docker compose up --build`, then the demo and page-load browser tests, the CSP check on 18 pages and a header check), **Windows** (backend tests and web build on `windows-latest`). | Pass |
+| README on Windows, demo mode | A new clone from GitHub into an empty folder, then the Quick start word for word in Git Bash on Windows 11 with Docker Desktop: `git clone ...`, `cd yardstick`, `docker compose up --build`. The log showed `Application startup complete` and `Ready` as the README says. At http://localhost:3000 the dashboard showed the 11 simulated experiments. The demo and page-load browser tests passed against it (4/4), with no CSP violations or console errors on 18 pages, and the API log had no errors. | Pass |
+| README on Linux, demo mode | The same steps in WSL 2 Ubuntu (Linux 6.6) with a new clone from GitHub into an empty home folder. From inside Linux, `curl` got 200 from the API and the web app and demo data from the dashboard endpoint. The browser tests passed against it (4/4), with no CSP violations or console errors. The Docker job in CI repeats this on Ubuntu on every push. | Pass |
+
+Both README tests set `COMPOSE_PROJECT_NAME` so they couldn't reuse the existing local `yardstick` project and its database volume. That was the only addition; every typed command came from the README. Both test stacks were removed afterwards and the original Postgres restarted.
+
+### Phase 4 results
+
+- **Security:** keys, tokens and database passwords are redacted from logs and stored errors. The API and web app send security headers and a CSP, and the API caps request bodies at 5 MB and limits CORS to the web app. Docker publishes ports on `127.0.0.1` only, and the web container runs as a non-root user. A double click can't start an experiment twice. Both dependency audits are clean. The architecture document maps every item in the spec's security list to its implementation.
+- **Performance:** the browser reaches the API at `127.0.0.1`. On Windows, `localhost` cost about 210 ms per new connection, and the dashboard page went from about 1,340 ms to about 890 ms (including Playwright's 500 ms idle wait). The dashboard API went from 399 to about 190 ms on 1,267 demo runs, and the summary from 239 to about 150 ms. On about 6,300 runs locally: dashboard about 300 ms, failures about 560 ms, summary about 260 ms, everything else under 100 ms.
+- **Product analytics:** 15 events and the spec's metrics, shown in Settings. The local database's `product_events` table was emptied after testing: its 120 rows were page views and actions from automated tests, not real usage.
+- **Docs:** `docs/architecture.md` (with the multi-user auth and access-control design), `docs/erd.md`, `docs/api.md`, `docs/openapi.json` and `datasets/`, linked from the README.
+- **Spend:** none. Phase 4 made no paid model calls.
+
+### Bugs found and fixed during Phase 4
+
+- **The first test in a run failed when its file didn't import the models.** `conftest.py` now registers every table before creating them.
+- **The failures endpoint crashed on SQLite** when it sorted naive and timezone-aware dates together. The perf test found it.
+- **The new log redaction broke uvicorn's access log**, which unpacks the record's arguments. Found by running the README's Docker steps from a local clone before pushing. Arguments now keep their shape, and a test checks this.
+- **A fresh checkout failed the typecheck,** because Next's `PageProps` and `LayoutProps` types are generated into `.next/`. `npm run typecheck` now runs `next typegen` first. Found by the first CI run.
+- **The sandbox crashed instead of reporting "unavailable"** when Docker couldn't run Linux containers or pull the image (Windows-container mode, as on GitHub's Windows runners). Found by the first CI run.
 
 ## Phase 3 plan
 
@@ -167,7 +195,7 @@ One task is far too few to conclude anything (the UI flags it as an insufficient
 
 ## Pending
 
-Phase 4: the exit check (CI green on GitHub, the README followed from a clean clone on Windows and on Linux).
+Nothing for Phase 4. Per the spec, the docs session (product management, business and portfolio deliverables) comes next and starts only when asked.
 
 Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yardstick. Importing is read-only and on demand.
 
