@@ -54,14 +54,20 @@ def _run_container(script: str, timeout_s: int) -> str:
     try:
         client = docker.from_env()
         client.ping()
+        os_type = client.info().get("OSType")
     except DockerException as e:
         raise SandboxUnavailable(f"Docker is not reachable: {e}") from e
+    if os_type != "linux":
+        raise SandboxUnavailable(f"Docker is running {os_type} containers; the sandbox needs Linux containers")
 
     image = get_settings().sandbox_image
     try:
         client.images.get(image)
     except DockerException:
-        client.images.pull(image)
+        try:
+            client.images.pull(image)
+        except DockerException as e:
+            raise SandboxUnavailable(f"Couldn't get the sandbox image {image}: {e}") from e
     encoded = base64.b64encode(script.encode()).decode()
     container = client.containers.run(
         image,
