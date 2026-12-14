@@ -167,7 +167,7 @@ One task is far too few to conclude anything (the UI flags it as an insufficient
 
 ## Pending
 
-Nothing for Phase 3. Phase 4 starts from `kickoff-phase-4.txt`.
+Phase 4: the exit check (CI green on GitHub, the README followed from a clean clone on Windows and on Linux).
 
 Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yardstick. Importing is read-only and on demand.
 
@@ -198,6 +198,12 @@ Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yards
 - Phase 3: a change to inference settings (max tokens, retries) runs as twin experiments on the same tasks, because one experiment has one set of settings.
 - Phase 3: routed configurations snapshot each route's spec, so later edits can't change what a past experiment ran.
 
+- Phase 4: generated documents (ERD, API reference, OpenAPI schema, sample datasets) come from `api/scripts/gen_docs.py`, and CI fails when they drift from the code.
+- Phase 4: product events are written in the same transaction as the action they record, and `track()` never raises, so analytics can't break an action. The web app may send only page views; everything else is recorded server-side, where the outcome is known.
+- Phase 4: the browser reaches the API at `127.0.0.1:8000` rather than `localhost:8000`. On Windows `localhost` tries IPv6 first, and every new connection to the IPv4-only API waited about 210 ms. CORS allows the web app on both `localhost:3000` and `127.0.0.1:3000`.
+- Phase 4: Docker Compose publishes every port on `127.0.0.1` only and starts without a `.env`. The importer mounts default to empty folders in the repository, so a clone never creates folders outside itself; the local setup sets `LOLO_DIR` and `NINETOFIVE_DIR` in `.env`.
+- Phase 4: the repository is public on GitHub (`paxos-ai-coder-pm/yardstick`). Commit authorship uses the account's GitHub no-reply address.
+
 ## Assumptions
 
 - Anthropic prices are not seeded. A paid model without a price is blocked until one is entered in Settings.
@@ -210,6 +216,9 @@ Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yards
 
 - LoLo and 9to5 are assumed to run on a Claude subscription, so their cost is "subscription (not metered)". If either ran on a metered API key, the list-price figure would be the real cost; the importer keeps it, so that's a one-line change.
 - Holdout validation uses the 7 holdout tasks, fewer than the 10 the statistics rules need, so holdout results are labeled indicative.
+
+- Phase 4: the north star counts a task as within budget when its cost is at or under the task's `max_cost_usd`, and as meeting quality when it has no quality score (deterministic pass/fail) or its score is at or above the experiment's quality threshold.
+- Phase 4: with one local user, activation, retention and active-user metrics describe that one user. They become meaningful per user once multi-user sign-in exists.
 
 ## Technical debt
 
@@ -226,6 +235,10 @@ Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yards
 - About 260 lint warnings, mostly loose `any` types on API payloads.
 - The autonomous loop runs inside the API's worker. If the API restarts mid-iteration, the run resumes, but an interrupted iteration is recorded as tried and isn't repeated.
 
+- The ROI page's model call takes about 300 to 400 ms, mostly the 5,000-draw Monte Carlo, which loops in Python over `compute()`. Vectorizing it means rewriting the checked financial model; not worth the risk for this gain.
+- The failures endpoint takes about 0.5 s on 6,300 runs because it loads every attempted run to group them. SQL aggregation would fix it at larger scale.
+- The API container runs as root because it drives the host's Docker socket for the sandbox. The multi-user design moves the sandbox to a separate service.
+
 ## Known limitations
 
 - Playground "context window" is recorded but not sent; LM Studio sets context at model load, and hosted APIs fix it per model.
@@ -235,6 +248,9 @@ Future work noted by the spec (not built): starting LoLo or 9to5 runs from Yards
 - A per-agent budget stops an agent once it has spent more than its budget. A single call can still go over, because its cost is only known after it returns.
 - Optimizer recommendations for prompt-level changes (agent responsibilities, redundant context) can't be validated by an automatic experiment; they need an edit in Agent Studio first.
 - 9to5 run logs report no final per-agent output token counts; agents show 0 output and only the run total is exact.
+
+- Product analytics has no satisfaction survey and no record of human review time, so those two business-value metrics say "not collected".
+- Many API endpoints have no docstring, so the generated API reference shows the function name as their description.
 
 ## Future improvements
 
