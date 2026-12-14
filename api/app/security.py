@@ -47,13 +47,14 @@ class RedactingFilter(logging.Filter):
     """Redacts every log record before it is written, including its arguments."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            msg = record.getMessage()
-        except Exception:  # noqa: BLE001 - a bad format string shouldn't drop the record
-            msg = str(record.msg)
-        clean = redact(msg)
-        if clean != msg or record.args:
-            record.msg, record.args = clean, None
+        # Redact the template and each argument separately, keeping the arguments' shape: some
+        # formatters (uvicorn's access log) unpack record.args themselves.
+        if isinstance(record.msg, str):
+            record.msg = redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: redact(v) if isinstance(v, str) else v for k, v in record.args.items()}
         if record.exc_info and record.exc_info[1] is not None and not record.exc_text:
             record.exc_text = redact(logging.Formatter().formatException(record.exc_info))
             record.exc_info = None

@@ -58,3 +58,14 @@ def test_cors_allows_only_the_configured_origin(client):
     bad = client.options("/api/experiments", headers={"Origin": "http://evil.example",
                                                       "Access-Control-Request-Method": "POST"})
     assert "access-control-allow-origin" not in bad.headers
+
+
+def test_access_log_arguments_keep_their_shape():
+    """uvicorn's access formatter unpacks record.args, so redaction must keep them a 5-tuple."""
+    import uvicorn.logging
+
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+                            ("1.2.3.4:5", "GET", "/x?api_key=sk-zzzzzzzzzzzzzzzzzzzzzz", "1.1", 200), None)
+    RedactingFilter().filter(rec)
+    line = uvicorn.logging.AccessFormatter("%(client_addr)s %(request_line)s %(status_code)s").format(rec)
+    assert "sk-zzzz" not in line and "GET /x?api_key=" in line and "200" in line
