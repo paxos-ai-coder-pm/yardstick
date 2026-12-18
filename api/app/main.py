@@ -23,6 +23,18 @@ log = logging.getLogger("yardstick")
 install_log_redaction()
 
 
+def restore_settings() -> None:
+    """Settings that live in process memory are reloaded from the database at startup."""
+    from sqlalchemy import select
+
+    from .models import Provider
+    from .providers import set_custom_base_url
+
+    with session_scope() as db:
+        url = db.execute(select(Provider.base_url).where(Provider.key == "custom")).scalar_one_or_none()
+    set_custom_base_url(url or None)
+
+
 def seed() -> None:
     with session_scope() as db:
         seed_base(db)
@@ -39,6 +51,7 @@ def seed() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     seed()
+    restore_settings()
     stop = asyncio.Event()
     task = None
     if get_settings().worker_enabled:

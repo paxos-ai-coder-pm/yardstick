@@ -87,7 +87,7 @@ export function AutonomousDetail({ id }: { id: number }) {
           </div>
         }
       />
-      {r.stop_reason && <div className={cn("mb-4 rounded-lg border px-3 py-2 text-sm", r.status === "failed" ? "border-destructive/30 bg-destructive/8 text-destructive" : "bg-card")}>{r.stop_reason}</div>}
+      {r.stop_reason && <div className={cn("mb-4 rounded-lg border px-3 py-2 text-sm", r.status === "failed" ? "border-destructive/25 bg-destructive/5 text-destructive" : "bg-card")}>{r.stop_reason}</div>}
       {r.status === "draft" && r.estimate && (
         <div className="mb-4 rounded-lg border bg-card px-3 py-2 text-sm">Estimate: baseline {usd(r.estimate.baseline_usd, 4)}, about {usd(r.estimate.per_iteration_usd, 4)} per iteration, holdout {usd(r.estimate.holdout_usd, 4)}; worst case {usd(r.estimate.worst_case_usd, 3)} against a hard limit of {usd(r.estimate.max_spend_usd)}. {r.estimate.note}</div>
       )}

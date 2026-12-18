@@ -10,12 +10,18 @@ import pytest
 from app.db import session_scope
 from app.experiments.executor import execute_experiment
 from app.importers import import_9to5, import_lolo
-from app.models import BenchmarkTask, ExperimentRun
+from app.models import BenchmarkTask, Experiment, ExperimentRun
 from app.providers import set_override
 from app.providers.mock import MockProvider
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from fingerprint import fingerprint  # noqa: E402
+
+
+def _queue(experiment_id: int) -> None:
+    """Mark a draft queued, as Start does, without Start's estimate and confirmation."""
+    with session_scope() as s:
+        s.get(Experiment, experiment_id).status = "queued"
 
 # ---------------------------------------------------------------- fixtures: small copies of each format
 
@@ -183,6 +189,7 @@ async def test_optimizer_recommends_fewer_agents_with_evidence(client, paid_mock
                      {"agent_configuration_id": cfgs["single"], "provider_key": "deepseek", "model_id": "deepseek-flash"}],
             "params": {"max_tokens": 600}}
     e = client.post("/api/experiments", json=body).json()
+    _queue(e["id"])  # skip Start's estimate: the scripted provider has no real cost
     await execute_experiment(e["id"])
     a = client.post("/api/optimizer/analyze", json={
         "source": "live", "constraints": {"min_success_rate": 0.8}, "objective": "min_cost",
@@ -232,6 +239,7 @@ async def test_routed_configuration_runs_each_task_on_its_route(client, paid_moc
         "name": "routed", "dataset_id": 1, "task_ids": dev, "repetitions": 1,
         "arms": [{"agent_configuration_id": cid, "provider_key": "routed", "model_id": "routed"}]}).json()
     assert est["decision"] != "blocked" and est["cost_usd"] > 0
+    _queue(e.json()["id"])
     await execute_experiment(e.json()["id"])
     by_task = {t["id"]: t for t in tasks}
     for r in client.get(f"/api/experiments/{e.json()['id']}/runs").json():

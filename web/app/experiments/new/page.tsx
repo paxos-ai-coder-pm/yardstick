@@ -47,6 +47,8 @@ export default function NewExperimentPage() {
   const [constraints, setConstraints] = useState({ min_success_rate: "0.8", min_quality: "", max_cost_per_success_usd: "", max_p95_latency_s: "" });
   const [metrics, setMetrics] = useState<Set<string>>(new Set(METRICS.map((m) => m[0])));
   const [estimate, setEstimate] = useState<Estimate | null>(null);
+  // The exact form the shown estimate was computed for. Start is only enabled when it is the current form.
+  const [estimateFor, setEstimateFor] = useState<string | null>(null);
   const [estError, setEstError] = useState<ApiError | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -111,25 +113,44 @@ export default function NewExperimentPage() {
     };
   }, [name, description, hypothesis, datasetId, arms, taskMode, picked, split, reps, concurrency, maxCost, qualityThreshold, maxTime, randomize, useJudge, temperature, maxTokens, constraints, metrics]);
 
+  const bodyKey = useMemo(() => (body ? JSON.stringify(body) : null), [body]);
+  const noTasks = taskMode === "pick" && picked.size === 0;
+
   useEffect(() => {
-    if (!body || (taskMode === "pick" && picked.size === 0)) {
+    if (!body || noTasks) {
       setEstimate(null);
+      setEstimateFor(null);
+      setEstimating(false);
       return;
     }
+    // A response that arrives after the form changed again is ignored, so an older estimate can't
+    // replace the one for the current form.
+    let current = true;
+    const key = JSON.stringify(body);
     setEstimating(true);
     const t = setTimeout(async () => {
       try {
-        setEstimate(await post<Estimate>("/api/experiments/estimate", body));
+        const est = await post<Estimate>("/api/experiments/estimate", body);
+        if (!current) return;
+        setEstimate(est);
+        setEstimateFor(key);
         setEstError(null);
       } catch (e) {
+        if (!current) return;
         setEstError(e as ApiError);
         setEstimate(null);
+        setEstimateFor(null);
       } finally {
-        setEstimating(false);
+        if (current) setEstimating(false);
       }
     }, 400);
-    return () => clearTimeout(t);
-  }, [body, taskMode, picked.size]);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
+  }, [body, noTasks]);
+
+  const estimateCurrent = !!estimate && estimateFor === bodyKey && !estimating && !estError;
 
   async function submit(start: boolean) {
     if (!body) return;
@@ -231,7 +252,7 @@ export default function NewExperimentPage() {
               <div className="mt-3 max-h-72 space-y-3 overflow-y-auto pr-1">
                 {Object.entries(byCat).map(([cat, ts]) => (
                   <div key={cat}>
-                    <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label(cat)}</div>
+                    <div className="mb-1 text-xs font-medium text-muted-foreground">{label(cat)}</div>
                     <div className="grid gap-1 sm:grid-cols-2">
                       {ts.map((t) => (
                         <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-secondary/60">
@@ -240,7 +261,7 @@ export default function NewExperimentPage() {
                             if (e.target.checked) n.add(t.id); else n.delete(t.id);
                             setPicked(n);
                           }} />
-                          <span className="font-mono text-[11px] text-muted-foreground">{t.task_key}</span>
+                          <span className="font-mono text-xs text-muted-foreground">{t.task_key}</span>
                           <span className="truncate">{t.name}</span>
                           <span className="ml-auto flex gap-1">
                             {t.split === "holdout" && <Pill tone="info">holdout</Pill>}
@@ -337,11 +358,13 @@ export default function NewExperimentPage() {
             <ErrorNote error={estError} />
             {estimate && <EstimateView e={estimate} />}
             <div className="mt-4 flex flex-col gap-2">
-              <Button onClick={() => submit(true)} disabled={!body || submitting || estimate?.decision === "blocked" || !mode?.live_available}>
+              {noTasks && <p className="text-xs text-warning">Pick at least one task, or switch to the whole split.</p>}
+              {estimating && estimate && <p className="text-xs text-muted-foreground">Updating the estimate for your changes…</p>}
+              <Button onClick={() => submit(true)} disabled={!body || noTasks || submitting || !estimateCurrent || estimate?.decision === "blocked" || !mode?.live_available}>
                 {submitting ? <Loader2 className="animate-spin" /> : null} Create and start
               </Button>
-              <Button variant="outline" onClick={() => submit(false)} disabled={!body || submitting}>Save as draft</Button>
-              {mode && !mode.live_available && <p className="text-xs text-warning">No live provider is reachable. Start LM Studio or add an Anthropic key in Settings.</p>}
+              <Button variant="outline" onClick={() => submit(false)} disabled={!body || noTasks || submitting}>Save as draft</Button>
+              {mode && !mode.live_available && <p className="text-xs text-warning">No live provider is reachable. Start LM Studio, add a provider key, or set a custom endpoint in Settings.</p>}
             </div>
           </Panel>
         </aside>

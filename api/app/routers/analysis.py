@@ -12,7 +12,14 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..experiments.pricing import cost_of, current_price, get_budget, month_spend, record_spend
+from ..experiments.pricing import (
+    BudgetExceeded,
+    cost_of,
+    current_price,
+    record_spend,
+    reserve_spend,
+    worst_case_input_tokens,
+)
 from ..failures import TAXONOMY, label
 from ..product_analytics import track
 from ..models import (
@@ -219,9 +226,6 @@ async def explain(rid: int, db: Session = Depends(get_db)):
     price = current_price(db, provider_key, model_id)
     if price is None:
         raise HTTPException(409, f"{model_id} has no price, so it can't be used until one is set in Settings.")
-    budget = get_budget(db)
-    if month_spend(db) >= budget.monthly_cap_usd:
-        raise HTTPException(409, f"The monthly cap of ${budget.monthly_cap_usd:.2f} has been reached.")
     steps = "\n".join(
         f"- {t.agent_role} (stage {t.stage_index + 1}): {t.status}, {t.input_tokens}+{t.output_tokens} tokens"
         + (f", error: {t.error[:300]}" if t.error else "")
@@ -230,20 +234,28 @@ async def explain(rid: int, db: Session = Depends(get_db)):
               f"CONFIGURATION\n{run.arm.label}\n\nAGENT STEPS\n{steps or '(none recorded)'}\n\n"
               f"FINAL OUTPUT\n{(run.final_output or '')[:1500]}\n\nCLASSIFIED AS\n{label(a.failure_type)} at {a.location}\n\n"
               "OBSERVED EVIDENCE\n" + "\n".join(f"- {o}" for o in a.observed))
+    # Hold the call's worst-case cost against the monthly cap (it isn't charged to the experiment's cap).
     try:
-        c = await get_provider(provider_key).complete(CompletionRequest(
-            model=model_id, system_prompt=EXPLAIN_SYSTEM, user_prompt=prompt, temperature=0.2, max_tokens=1500,
-            timeout_s=120))
-    except ProviderError as e:
-        raise HTTPException(502, f"{provider_key} error: {e}") from e
-    cost = cost_of(price, c.input_tokens, c.output_tokens, c.cached_input_tokens)
-    record_spend(db, cost, "analysis", None, run.id)  # not charged to the experiment's cap
-    text = c.text.strip() or "(The model returned no explanation.)"
-    a.ai_explanation, a.ai_model, a.ai_cost_usd, a.ai_created_at = text, model_id, cost, datetime.now(UTC)
-    db.add(AuditLog(action="run.explain", entity="experiment_run", entity_id=run.id,
-                    details={"model": model_id, "cost_usd": cost}))
-    track(db, "ai_explanation_requested", run_id=run.id, cost_usd=cost)
-    db.commit()
+        hold = reserve_spend(cost_of(price, worst_case_input_tokens(EXPLAIN_SYSTEM, prompt), 1500) or 0.0)
+    except BudgetExceeded as e:
+        raise HTTPException(409, f"{e}.") from e
+    try:
+        try:
+            c = await get_provider(provider_key).complete(CompletionRequest(
+                model=model_id, system_prompt=EXPLAIN_SYSTEM, user_prompt=prompt, temperature=0.2, max_tokens=1500,
+                timeout_s=120))
+        except ProviderError as e:
+            raise HTTPException(502, f"{provider_key} error: {e}") from e
+        cost = cost_of(price, c.input_tokens, c.output_tokens, c.cached_input_tokens)
+        record_spend(db, cost, "analysis", None, run.id)
+        text = c.text.strip() or "(The model returned no explanation.)"
+        a.ai_explanation, a.ai_model, a.ai_cost_usd, a.ai_created_at = text, model_id, cost, datetime.now(UTC)
+        db.add(AuditLog(action="run.explain", entity="experiment_run", entity_id=run.id,
+                        details={"model": model_id, "cost_usd": cost}))
+        track(db, "ai_explanation_requested", run_id=run.id, cost_usd=cost)
+        db.commit()
+    finally:
+        hold.release()  # after the commit, so the recorded cost is visible to other calls first
     return {"ai_explanation": text, "ai_model": model_id, "ai_cost_usd": cost,
             "ai_created_at": a.ai_created_at.isoformat(), "local": provider_key == "lmstudio"}
 
@@ -313,8 +325,11 @@ def replay(rid: int, body: ReplayBody, db: Session = Depends(get_db)):
 async def regrade(rid: int, db: Session = Depends(get_db)):
     """Grade a run's stored final answer again, without re-running the agents: for runs whose
     grading broke, or after a grader fix. A judge call is paid and counted in the budget."""
+    from ..agents.routing import participating_models
+    from ..agents.routing import resolve as resolve_route
     from ..evaluation.engine import grade
-    from ..experiments.executor import store_grading
+    from ..experiments.executor import reserve_judge_call, store_grading
+    from ..experiments.pricing import BudgetExceeded
     from ..failures import record_analysis
     from ..models import EvaluationResult
 
@@ -327,18 +342,30 @@ async def regrade(rid: int, db: Session = Depends(get_db)):
         raise HTTPException(409, "Only runs that reached grading can be graded again.")
     exp = run.arm.experiment
     j = (exp.config or {}).get("judge")
-    if run.task.eval_method == "judge":
-        budget = get_budget(db)
-        if month_spend(db) >= budget.monthly_cap_usd:
-            raise HTTPException(409, f"The monthly cap of ${budget.monthly_cap_usd:.2f} has been reached.")
-    jcfg = {"provider": get_provider(j["provider_key"]), **j} if j else None
-    g = await grade(run.task, run.final_output or "", run.arm.model_id, jcfg)
-    db.query(EvaluationResult).filter(EvaluationResult.run_id == run.id).delete()
-    store_grading(db, run, g, (j or {}).get("provider_key"), exp.id)
-    db.flush()
-    record_analysis(db, run)
-    db.add(AuditLog(action="run.regrade", entity="experiment_run", entity_id=run.id,
-                    details={"status": run.status, "confidence": run.grading_confidence}))
-    db.commit()
+    # The models that actually wrote this answer: a routed arm's route and any per-role overrides.
+    spec, _, model_id, _ = resolve_route((run.arm.config_snapshot or {}).get("spec") or {}, run.arm.provider_key,
+                                         run.arm.model_id, run.task)
+    tested = participating_models(spec, (run.extra or {}).get("routed_model") or model_id)
+    hold = None
+    if run.task.eval_method == "judge" and j:
+        # The same rules as during the experiment: a priced judge, held against every cap.
+        try:
+            hold = reserve_judge_call(db, j, run.task, run.final_output or "", exp.id,
+                                      (exp.config or {}).get("max_cost_usd"))
+        except BudgetExceeded as e:
+            raise HTTPException(409, str(e)) from e
+    try:
+        jcfg = {"provider": get_provider(j["provider_key"]), **j} if j else None
+        g = await grade(run.task, run.final_output or "", tested, jcfg)
+        db.query(EvaluationResult).filter(EvaluationResult.run_id == run.id).delete()
+        store_grading(db, run, g, (j or {}).get("provider_key"), exp.id)
+        db.flush()
+        record_analysis(db, run)
+        db.add(AuditLog(action="run.regrade", entity="experiment_run", entity_id=run.id,
+                        details={"status": run.status, "confidence": run.grading_confidence}))
+        db.commit()
+    finally:
+        if hold is not None:
+            hold.release()
     return {"status": run.status, "success": run.success, "grading_confidence": run.grading_confidence,
             "failure_type": run.failure_type}

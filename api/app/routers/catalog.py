@@ -3,6 +3,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
+
+import jsonschema
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -11,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..agents.architectures import stages_from_graph, validate_spec
 from ..db import get_db
+from ..evaluation.graders import MAX_SQL_SETUP_CHARS
 from ..product_analytics import track
 from ..models import AgentConfiguration, AuditLog, BenchmarkTask, Dataset
 
@@ -83,13 +87,20 @@ def _validate_row(i: int, row: dict) -> tuple[dict | None, str | None]:
             cfg = json.loads(cfg) if cfg.strip() else {}
         except json.JSONDecodeError:
             return None, f"Row {i}: eval_config is not valid JSON"
-    need = {"exact_match": "answer", "numeric": "value", "json_schema": "schema", "contains_all": "terms",
-            "sql_result": "expected", "unit_tests": "tests"}.get(row["eval_method"])
-    if need and need not in cfg:
-        return None, f"Row {i}: eval_config needs '{need}' for {row['eval_method']}"
+    if not isinstance(cfg, dict):
+        return None, f"Row {i}: eval_config must be a JSON object"
+    problem = _config_problem(row["eval_method"], cfg)
+    if problem:
+        return None, f"Row {i}: eval_config for {row['eval_method']}: {problem}"
     split = row.get("split") or "dev"
     if split not in ("dev", "holdout"):
         return None, f"Row {i}: split must be dev or holdout"
+    max_time = _number(row.get("max_time_s"), 900, int)
+    if max_time is None or not 1 <= max_time <= 14_400:
+        return None, f"Row {i}: max_time_s must be a whole number of seconds from 1 to 14400"
+    max_cost = _number(row.get("max_cost_usd"), 0.25, float)
+    if max_cost is None or not 0 <= max_cost <= 1000:
+        return None, f"Row {i}: max_cost_usd must be a number from 0 to 1000"
     return {
         "task_key": str(row["task_key"])[:50], "name": str(row["name"])[:200], "description": str(row["description"]),
         "category": str(row["category"])[:50], "difficulty": row["difficulty"], "eval_method": row["eval_method"],
@@ -97,8 +108,76 @@ def _validate_row(i: int, row: dict) -> tuple[dict | None, str | None]:
         "reference_answer": str(row.get("reference_answer") or ""),
         "acceptance_criteria": str(row.get("acceptance_criteria") or ""),
         "expected_outcome": str(row.get("expected_outcome") or row.get("acceptance_criteria") or ""),
-        "max_time_s": int(row.get("max_time_s") or 900), "max_cost_usd": float(row.get("max_cost_usd") or 0.25),
+        "max_time_s": max_time, "max_cost_usd": max_cost,
     }, None
+
+
+def _number(v, default, kind):
+    """A numeric upload field: blank means the default, an explicit 0 stays 0, anything unreadable is None."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return default
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f) or (kind is int and f != int(f)):
+        return None
+    return kind(f)
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _config_problem(method: str, cfg: dict) -> str | None:
+    """What's wrong with a task's grading config, so a bad row is refused at upload rather than
+    failing (or crashing the experiment) at grading time. None when it's usable."""
+    if method == "exact_match":
+        if not isinstance(cfg.get("answer"), str) or not cfg["answer"].strip():
+            return "'answer' must be non-empty text"
+    elif method == "numeric":
+        if not _is_num(cfg.get("value")):
+            return "'value' must be a number"
+        if "tolerance" in cfg and (not _is_num(cfg["tolerance"]) or cfg["tolerance"] < 0):
+            return "'tolerance' must be a number of 0 or more"
+    elif method == "json_schema":
+        schema = cfg.get("schema")
+        if not isinstance(schema, dict):
+            return "'schema' must be a JSON Schema object"
+        try:
+            jsonschema.validators.validator_for(schema).check_schema(schema)
+        except jsonschema.SchemaError as e:
+            return f"'schema' is not a valid JSON Schema: {e.message[:200]}"
+        if "expected" in cfg and not isinstance(cfg["expected"], dict):
+            return "'expected' must be an object of field values"
+        if "expected_items" in cfg and (not isinstance(cfg["expected_items"], list)
+                                        or not all(isinstance(x, dict) for x in cfg["expected_items"])):
+            return "'expected_items' must be a list of objects"
+    elif method == "contains_all":
+        terms = cfg.get("terms")
+        if not isinstance(terms, list) or not terms:
+            return "'terms' must be a non-empty list"
+        for t in terms:
+            alts = t if isinstance(t, list) else [t]
+            if not alts or not all(isinstance(a, str) and a.strip() for a in alts):
+                return "each term must be non-empty text or a non-empty list of accepted spellings"
+    elif method == "sql_result":
+        if not isinstance(cfg.get("setup"), str) or not cfg["setup"].strip():
+            return "'setup' must be the SQL that creates and fills the tables"
+        if len(cfg["setup"]) > MAX_SQL_SETUP_CHARS:
+            return f"'setup' is over {MAX_SQL_SETUP_CHARS:,} characters"
+        exp = cfg.get("expected")
+        if not isinstance(exp, list) or not all(isinstance(r, list) for r in exp):
+            return "'expected' must be a list of rows, each a list of values"
+        if "ordered" in cfg and not isinstance(cfg["ordered"], bool):
+            return "'ordered' must be true or false"
+    elif method == "unit_tests":
+        tests = cfg.get("tests")
+        if not isinstance(tests, list) or not tests or not all(isinstance(t, str) and t.strip() for t in tests):
+            return "'tests' must be a non-empty list of test statements"
+    return None
 
 
 @router.post("/datasets/upload")

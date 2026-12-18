@@ -122,15 +122,23 @@ def paired_tests(baseline_runs: list[dict], candidate_runs: list[dict]) -> dict:
             "judge_low_confidence", "self_judged", "grading_failed")
 
     bq, cq = defaultdict(list), defaultdict(list)
-    bs, cs = {}, {}
-    for r in filter(usable, baseline_runs):
+    # Several attempts can share a (task, repetition) when runs are pooled from more than one
+    # experiment. Keep them all, in experiment order, and pair the n-th with the n-th, instead of
+    # letting a later one overwrite an earlier one.
+    b_by, c_by = defaultdict(list), defaultdict(list)
+    order = lambda r: (r.get("experiment_id") or 0, r.get("id") or 0)  # noqa: E731
+    for r in sorted(filter(usable, baseline_runs), key=order):
         if r["quality_score"] is not None:
             bq[r["task_id"]].append(r["quality_score"])
-        bs[(r["task_id"], r.get("repetition", 1))] = bool(r["success"])
-    for r in filter(usable, candidate_runs):
+        b_by[(r["task_id"], r.get("repetition", 1))].append(bool(r["success"]))
+    for r in sorted(filter(usable, candidate_runs), key=order):
         if r["quality_score"] is not None:
             cq[r["task_id"]].append(r["quality_score"])
-        cs[(r["task_id"], r.get("repetition", 1))] = bool(r["success"])
+        c_by[(r["task_id"], r.get("repetition", 1))].append(bool(r["success"]))
+    bs, cs = {}, {}
+    for k in set(b_by) & set(c_by):
+        for i, (x, y) in enumerate(zip(b_by[k], c_by[k])):
+            bs[(*k, i)], cs[(*k, i)] = x, y
 
     q_tasks = sorted(set(bq) & set(cq))
     diffs = [float(np.mean(cq[t]) - np.mean(bq[t])) for t in q_tasks]
@@ -196,6 +204,13 @@ def metric_value(runs: list[dict], metric: str) -> float | None:
     return float(sum(costs)) / wins if wins else None
 
 
+UNRELIABLE_GRADES = ("judge_low_confidence", "self_judged", "grading_failed")
+
+
+def _eligible(r: dict) -> bool:
+    return r["status"] in ("succeeded", "failed") and r.get("grading_confidence") not in UNRELIABLE_GRADES
+
+
 def paired_improvement(base_runs: list[dict], cand_runs: list[dict], metric: str, n: int = BOOTSTRAP_RESAMPLES,
                        seed: int = 0) -> dict:
     """Relative improvement of the candidate over the baseline on the tasks both ran, in percent
@@ -203,9 +218,11 @@ def paired_improvement(base_runs: list[dict], cand_runs: list[dict], metric: str
     resampling shared tasks together. Runs are the dicts analytics.load_runs returns."""
     lower = LOWER_IS_BETTER[metric]
     bt, ct = {}, {}
-    for r in base_runs:
+    # Only attempts that were actually run and reliably graded count, so cancelled or unrun tasks
+    # (and self- or locally-judged grades) can't make a task look shared.
+    for r in filter(_eligible, base_runs):
         bt.setdefault(r["task_id"], []).append(r)
-    for r in cand_runs:
+    for r in filter(_eligible, cand_runs):
         ct.setdefault(r["task_id"], []).append(r)
     shared = sorted(set(bt) & set(ct))
 

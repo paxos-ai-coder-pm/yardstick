@@ -12,7 +12,16 @@ from ..analytics import load_runs, run_metrics
 from ..db import get_db
 from ..experiments.pricing import get_budget
 from ..product_analytics import change_properties, track
-from ..models import AgentConfiguration, AuditLog, AutonomousRun, Dataset, Experiment, Job, OptimizationRecommendation
+from ..models import (
+    AgentConfiguration,
+    AuditLog,
+    AutonomousRun,
+    BenchmarkTask,
+    Dataset,
+    Experiment,
+    Job,
+    OptimizationRecommendation,
+)
 from ..optimizer import analyze, create_routed_config
 from ..stats import paired_improvement, paired_tests
 
@@ -58,24 +67,40 @@ def _validation(db: Session, r: OptimizationRecommendation) -> dict | None:
     if e is None:
         return None
     out = {"experiment_id": e.id, "experiment_status": e.status}
+    if e.status in ("failed", "cancelled", "budget_exhausted"):
+        # The validation never finished: reopen the recommendation so it can be validated again or dismissed.
+        if r.status == "validating":
+            r.status = "open"
+        out["note"] = f"The validation experiment ended {e.status.replace('_', ' ')}; validate again or dismiss."
+        return out
     if e.status != "completed" or len(e.arms) < 2:
         return out
+    cc = r.constraints_check or {}
+    objective = cc.get("objective", "min_cost")
+    metric = OBJECTIVE_METRIC.get(objective, "cost_per_success")
+    split = (e.config or {}).get("split", "holdout")
+    where = "holdout" if split == "holdout" else "development"
     runs = load_runs(db, e.data_source, {"experiment_id": e.id})
     base = [x for x in runs if x["arm_id"] == e.arms[0].id]
     cand = [x for x in runs if x["arm_id"] == e.arms[1].id]
-    cost = paired_improvement(base, cand, "cost_per_success")
+    change = paired_improvement(base, cand, metric)
+    cost = change if metric == "cost_per_success" else paired_improvement(base, cand, "cost_per_success")
     tests = paired_tests(base, cand)
     cm = run_metrics(cand)
-    broken = auto._constraints_ok(cm, (r.constraints_check or {}).get("limits") or {})
+    cand_cfg = {"provider_key": e.arms[1].provider_key, "agent_configuration_id": e.arms[1].agent_configuration_id}
+    broken = auto._constraints_ok(cm, cc.get("limits") or {}, auto._providers(db, cand_cfg), cc.get("monthly_volume"))
     worse = tests["success"]["verdict"] == "significant" and (tests["success"]["diff"] or 0) < 0
-    holds = cost["improvement_pct"] is not None and cost["improvement_pct"] > 0 and not worse and not broken
-    out.update({"measured": {"cost_change": cost, "tests": tests, "candidate_success_rate": cm["success_rate"],
+    better = change["improvement_pct"] is not None and change["improvement_pct"] > 0
+    holds = better and not worse and not broken
+    label = auto.METRIC_LABEL[metric]
+    out.update({"measured": {"cost_change": cost, "objective_change": change, "objective": objective,
+                             "split": split, "tests": tests, "candidate_success_rate": cm["success_rate"],
                              "baseline_success_rate": run_metrics(base)["success_rate"]},
                 "verdict": "validated" if holds else "not validated",
-                "reason": ("Cheaper on the holdout tasks with no significant loss of success." if holds else
+                "reason": (f"Better {label} on the {where} tasks with no significant loss of success." if holds else
                            "; ".join(broken) if broken else "Success was significantly lower." if worse else
-                           "Not cheaper per success on the holdout tasks."),
-                "insufficient_sample": cost["insufficient_sample"]})
+                           f"No better {label} on the {where} tasks."),
+                "insufficient_sample": change["insufficient_sample"]})
     new_status = "validated" if holds else "rejected"
     if r.status != new_status:
         r.status = new_status
@@ -83,6 +108,18 @@ def _validation(db: Session, r: OptimizationRecommendation) -> dict | None:
               experiment_id=e.id, tasks=cost.get("tasks"), insufficient_sample=cost["insufficient_sample"],
               **change_properties(run_metrics(base), cm, cost))
     return out
+
+
+OBJECTIVE_METRIC = {"balanced": "cost_per_success", "min_cost": "cost_per_success", "max_quality": "quality",
+                    "min_latency": "latency_p95", "max_success": "success_rate"}
+
+
+def finalize_validations(db: Session, experiment_id: int) -> None:
+    """Settle the recommendations a finished validation experiment was testing. Called when the
+    experiment finishes, so the outcome doesn't wait for someone to open the recommendations page."""
+    for r in db.execute(select(OptimizationRecommendation).where(
+            OptimizationRecommendation.validation_experiment_id == experiment_id)).scalars():
+        _validation(db, r)
 
 
 def _rec_dict(db: Session, r: OptimizationRecommendation) -> dict:
@@ -134,7 +171,15 @@ def validate(rid: int, body: ValidateBody = ValidateBody(), db: Session = Depend
         cand = {"agent_configuration_id": cfg.id, "provider_key": "routed", "model_id": "routed"}
     else:
         cand = action["candidate"]
-    ds = db.execute(select(Dataset).where(Dataset.source == "builtin")).scalars().first()
+    # Validate on the dataset the evidence came from, not always the built-in one.
+    ds_id = action.get("dataset_id")
+    ds = db.get(Dataset, ds_id) if ds_id else db.execute(select(Dataset).where(Dataset.source == "builtin")).scalars().first()
+    if ds is None:
+        raise HTTPException(400, "The dataset this recommendation was measured on no longer exists.")
+    has_split = db.execute(select(BenchmarkTask.id).where(BenchmarkTask.dataset_id == ds.id,
+                                                          BenchmarkTask.split == body.split).limit(1)).first()
+    if not has_split:
+        raise HTTPException(400, f"{ds.name} has no {body.split} tasks to validate on.")
     exp = create(ExperimentBody(
         name=f"Validate: {r.title}", description=f"Validates recommendation {r.id}: {r.recommended_configuration}",
         hypothesis=f"{r.recommended_configuration} is cheaper per successful task than {r.current_configuration} "
@@ -229,11 +274,28 @@ def create_auto(body: AutoBody, db: Session = Depends(get_db)):
     if not (body.models or body.agent_configuration_ids or body.max_tokens_options or body.max_retries_options):
         raise HTTPException(422, "Give the optimizer something to try: models, architectures, max tokens or retries.")
     ds_id = body.dataset_id or db.execute(select(Dataset.id).where(Dataset.source == "builtin")).scalars().first()
+    if body.constraints.monthly_budget_usd is not None:
+        raise HTTPException(422, "An autonomous run has no production volume, so it can't check a monthly budget. "
+                                 "Use the optimizer, which takes a monthly volume, or set a cost-per-success limit.")
+    if body.dev_task_ids is not None:
+        if not body.dev_task_ids:
+            raise HTTPException(422, "Select at least one development task, or leave the selection out for all.")
+        rows = dict(db.execute(select(BenchmarkTask.id, BenchmarkTask.split).where(
+            BenchmarkTask.dataset_id == ds_id, BenchmarkTask.id.in_(body.dev_task_ids))).all())
+        unknown = sorted(set(body.dev_task_ids) - set(rows))
+        if unknown:
+            raise HTTPException(422, f"Tasks not in the dataset: {', '.join(map(str, unknown[:20]))}")
+        hold = sorted(i for i, sp in rows.items() if sp != "dev")
+        if hold:
+            # Holdout tasks must stay unseen until the final validation.
+            raise HTTPException(422, f"Development tasks can't include holdout tasks: {', '.join(map(str, hold[:20]))}")
     params = body.params
     r = AutonomousRun(
         name=body.name, status="draft",
         goal={k: v for k, v in body.goal.model_dump().items() if v is not None},
-        constraints={k: v for k, v in body.constraints.model_dump().items() if v not in (None, [], False)},
+        # Drop only unset values. A limit of 0 is a real limit (0 == False in Python, so test explicitly).
+        constraints={k: v for k, v in body.constraints.model_dump().items()
+                     if v is not None and v != [] and v is not False},
         baseline={**body.baseline.model_dump(), "params": params},
         search_space={"models": [{"provider_key": m.provider_key, "model_id": m.model_id} for m in body.models],
                       "agent_configuration_ids": body.agent_configuration_ids,
@@ -279,6 +341,8 @@ def start_auto(aid: int, body: StartBody = StartBody(), db: Session = Depends(ge
     budget = get_budget(db)
     cap = float(r.settings["max_spend_usd"])
     est = auto.plan_estimate(db, r)
+    if est.get("blocked"):
+        raise HTTPException(409, {"message": "Blocked by the budget rules: " + " ".join(est["blocked"]), "estimate": est})
     if est["baseline_usd"] > cap:
         raise HTTPException(409, {"message": f"The baseline alone is estimated at ${est['baseline_usd']:.2f}, over the "
                                              f"${cap:.2f} spend limit.", "estimate": est})
@@ -301,7 +365,7 @@ def stop_auto(aid: int, db: Session = Depends(get_db)):
         raise HTTPException(409, f"Autonomous run is {r.status}")
     r.stop_requested = True
     # Cancel the experiment in progress so the loop notices quickly.
-    for e in db.execute(select(Experiment).where(Experiment.status.in_(("queued", "running")))).scalars():
+    for e in db.execute(select(Experiment).where(Experiment.status.in_(("draft", "queued", "running", "paused")))).scalars():
         if (e.config or {}).get("autonomous_run_id") == r.id:
             e.status = "cancelled"
     db.commit()

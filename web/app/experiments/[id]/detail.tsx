@@ -103,10 +103,10 @@ export function ExperimentDetail({ id }: { id: number }) {
           {e.config.replay_changes?.length ? <span className="text-muted-foreground"> with {e.config.replay_changes.join(", ")}.</span> : <span className="text-muted-foreground"> with the same configuration.</span>}
         </div>
       )}
-      {e.status_note && <div className="mb-4 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning">{e.status_note}</div>}
+      {e.status_note && <div className="mb-4 rounded-lg border border-warning/25 bg-warning/[0.04] px-3 py-2 text-sm text-warning">{e.status_note}</div>}
 
       <div className="mb-4 grid grid-cols-2 gap-4 rounded-xl border bg-card p-4 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Progress" value={`${finished} / ${total || "—"}`} sub={<div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-secondary"><div className="h-full bg-primary transition-all" style={{ width: `${total ? (finished / total) * 100 : 0}%` }} /></div>} />
+        <Stat label="Progress" value={`${finished} / ${total || "—"}`} sub={<div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-secondary"><div className="h-full origin-left bg-primary transition-transform duration-300 ease-[var(--ease)]" style={{ transform: `scaleX(${total ? finished / total : 0})` }} /></div>} />
         <Stat label="Succeeded" value={num(counts.succeeded ?? 0)} tone="success" />
         <Stat label="Failed" value={num((counts.failed ?? 0) + (counts.budget_exhausted ?? 0))} tone={(counts.failed ?? 0) ? "danger" : undefined} />
         <Stat label="Spent" value={usd(e.spent_usd ?? 0, 4)} sub={e.config?.max_cost_usd != null ? `limit ${usd(e.config.max_cost_usd)}` : undefined} />
@@ -252,7 +252,7 @@ function LivePanel({ e, live, runs, onInspect }: { e: Experiment; live: ReturnTy
               <span>Depends on: {spec?.roles.find((r) => r.name === selected)?.depends_on.map(label).join(", ") || "nothing"}</span>
             </div>
             {sel.error && <p className="mt-2 text-xs text-destructive">{sel.error}</p>}
-            {sel.output_preview && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-background/60 p-2 font-mono text-[11.5px]">{sel.output_preview}</pre>}
+            {sel.output_preview && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-background/60 p-2 font-mono text-xs">{sel.output_preview}</pre>}
           </div>
         )}
       </Panel>
@@ -474,7 +474,7 @@ function RunsTable({ runs, onInspect }: { runs: any[]; onInspect: (id: number) =
                 <td className="py-2"><span className="font-mono text-xs text-muted-foreground">{r.task_key}</span> {r.task_name}</td>
                 <td className="py-2 text-xs">{r.arm}</td>
                 <td className="tabular py-2">{r.repetition}</td>
-                <td className="py-2"><StatusPill status={r.status} />{r.failure_type && <div className="text-[11px] text-muted-foreground">{label(r.failure_type)}</div>}{r.grading_confidence === "judge_low_confidence" && <div className="text-[11px] text-warning">local judge</div>}{r.grading_confidence === "grading_failed" && <div className="text-[11px] text-warning">grading failed</div>}</td>
+                <td className="py-2"><StatusPill status={r.status} />{r.failure_type && <div className="text-xs text-muted-foreground">{label(r.failure_type)}</div>}{r.grading_confidence === "judge_low_confidence" && <div className="text-xs text-warning">local judge</div>}{r.grading_confidence === "grading_failed" && <div className="text-xs text-warning">grading failed</div>}</td>
                 <td className="tabular py-2">{r.quality_score == null ? "—" : (r.quality_score * 100).toFixed(0)}</td>
                 <td className="tabular py-2">{secs(r.latency_ms)}</td>
                 <td className="tabular py-2">{num(r.input_tokens + r.output_tokens)}</td>
@@ -495,7 +495,7 @@ function RunInspector({ runId, onClose }: { runId: number; onClose: () => void }
       <div className="h-full w-full max-w-3xl overflow-y-auto border-l bg-background p-5 shadow-2xl" onClick={(ev) => ev.stopPropagation()} role="dialog" aria-label="Run inspector">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-heading text-lg font-semibold">Run {runId}</h2>
+            <h2 className="text-lg font-medium">Run {runId}</h2>
             <Link href={`/traces/${runId}`} className="text-xs text-primary hover:underline">Open the full trace page</Link>
           </div>
           <button onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-secondary"><X className="size-4" /></button>

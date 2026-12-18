@@ -786,6 +786,19 @@
       },
       "PriceBody": {
         "properties": {
+          "cached_input_per_mtok": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Per Mtok"
+          },
           "effective_date": {
             "anyOf": [
               {
@@ -950,6 +963,17 @@
             "pattern": "^(arm|manual)$",
             "title": "Baseline",
             "type": "string"
+          },
+          "baseline_arm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Arm Id"
           },
           "business_problem": {
             "anyOf": [
@@ -3089,6 +3113,7 @@
     },
     "/api/health": {
       "get": {
+        "description": "The API answers; also whether the background worker is alive and the queue is moving, since\na stalled worker doesn't stop the API from answering.",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {

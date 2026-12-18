@@ -121,7 +121,7 @@ All bodies are JSON unless noted. Errors return `{"detail": ...}` with a 4xx sta
 
 | Method | Path | What it does | Parameters | Body |
 |---|---|---|---|---|
-| GET | `/api/health` | Health |  |  |
+| GET | `/api/health` | The API answers; also whether the background worker is alive and the queue is moving, since a stalled worker doesn't stop the API from answering. |  |  |
 | GET | `/api/mode` | Mode |  |  |
 | GET | `/api/models` | Models |  |  |
 | GET | `/api/pricing` | Pricing |  |  |
@@ -162,11 +162,11 @@ All bodies are JSON unless noted. Errors return `{"detail": ...}` with a 4xx sta
 
 **PlaygroundBody**: `targets`, `system_prompt`?, `user_prompt`, `temperature`?, `max_tokens`?, `top_p`?, `context_window`?, `timeout_s`?, `max_retries`?, `reasoning_effort`?, `tool_permissions`?, `execution_budget_usd`?, `confirm`?
 
-**PriceBody**: `provider_key`, `model_id`, `input_per_mtok`, `output_per_mtok`, `verified`?, `source_note`?, `effective_date`?
+**PriceBody**: `provider_key`, `model_id`, `input_per_mtok`, `output_per_mtok`, `cached_input_per_mtok`?, `verified`?, `source_note`?, `effective_date`?
 
 **ReplayBody**: `agent_configuration_id`?, `provider_key`?, `model_id`?, `temperature`?, `max_tokens`?, `max_retries`?, `timeout_s`?, `repetitions`?
 
-**ReportBody**: `experiment_id`, `title`?, `business_problem`?, `candidate_arm_id`?, `baseline`?, `scenario_id`?, `assumptions`?
+**ReportBody**: `experiment_id`, `title`?, `business_problem`?, `candidate_arm_id`?, `baseline`?, `baseline_arm_id`?, `scenario_id`?, `assumptions`?
 
 **RollbackBody**: `version`
 

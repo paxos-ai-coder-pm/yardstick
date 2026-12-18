@@ -28,6 +28,13 @@ async def embedding_similarity(output: str, reference: str) -> float | None:
             get_settings().default_embedding_model,
             [extract_final_answer(output)[:4000], extract_final_answer(reference)[:4000]],
         )
-    except (ProviderError, KeyError, IndexError, OSError):
+    except (ProviderError, KeyError, IndexError, OSError, ValueError, TypeError):  # ValueError covers bad JSON
         return None
-    return max(0.0, min(1.0, cosine(vecs[0], vecs[1])))
+    # Similarity is optional: a short or malformed reply means "no similarity", never a grading error.
+    if not isinstance(vecs, (list, tuple)) or len(vecs) < 2:
+        return None
+    a, b = vecs[0], vecs[1]
+    if (not isinstance(a, (list, tuple)) or not isinstance(b, (list, tuple)) or not a or len(a) != len(b)
+            or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in (*a, *b))):
+        return None
+    return max(0.0, min(1.0, cosine(a, b)))

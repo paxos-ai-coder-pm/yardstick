@@ -78,12 +78,20 @@ function CreateForm({ onCancel }: { onCancel: () => void }) {
   useEffect(() => {
     if (configs && baseCfg === null) setBaseCfg(configs.find((c) => c.architecture === "eight")?.id ?? configs[0]?.id ?? null);
   }, [configs, baseCfg]);
+  // The baseline model must be one the dropdown actually lists, or the form would submit a model it
+  // doesn't show. Prefer the mode's default when it is listed, otherwise the first listed model.
+  const modelOptions = llms.map((m) => `${m.provider_key}::${m.model_id}`);
+  const optionsKey = modelOptions.join("|");
+  const baseModelValid = modelOptions.includes(baseModel);
   useEffect(() => {
-    if (mode && !baseModel) setBaseModel(`${mode.default_provider}::${mode.default_model}`);
-  }, [mode, baseModel]);
+    if (!models || !mode || baseModelValid) return;
+    const def = `${mode.default_provider}::${mode.default_model}`;
+    setBaseModel(modelOptions.includes(def) ? def : modelOptions[0] ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, mode, baseModelValid, optionsKey]);
 
   async function submit(start: boolean) {
-    if (!baseCfg || !baseModel) return;
+    if (!baseCfg || !baseModelValid) return;
     setBusy(true);
     const [provider_key, model_id] = baseModel.split("::");
     const list = (v: string) => v.split(",").map((x) => parseInt(x.trim(), 10)).filter((x) => !Number.isNaN(x));
@@ -157,8 +165,8 @@ function CreateForm({ onCancel }: { onCancel: () => void }) {
             <p className="text-xs text-muted-foreground">Runs on the dev split, then validates on the holdout split. It also stops when the goal is reached, after two changes in a row fail, or when you press Stop.</p>
             <div className="flex gap-2 pt-2">
               <Button variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
-              <Button variant="outline" onClick={() => submit(false)} disabled={busy}>Save draft</Button>
-              <Button onClick={() => submit(true)} disabled={busy || (!tryCfgs.length && !tryModels.length && !tokens && !retries)}>{busy ? "Starting…" : "Start"}</Button>
+              <Button variant="outline" onClick={() => submit(false)} disabled={busy || !baseModelValid}>Save draft</Button>
+              <Button onClick={() => submit(true)} disabled={busy || !baseModelValid || (!tryCfgs.length && !tryModels.length && !tokens && !retries)}>{busy ? "Starting…" : "Start"}</Button>
             </div>
           </div>
         </div>

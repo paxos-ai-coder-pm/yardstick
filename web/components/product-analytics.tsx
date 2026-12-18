@@ -46,7 +46,7 @@ function Row({ label, value, note }: { label: string; value: React.ReactNode; no
   return (
     <div className="flex items-baseline justify-between gap-4 border-b py-1.5 text-sm last:border-0">
       <span className="text-muted-foreground" title={note}>{label}</span>
-      <span className="text-right font-mono text-xs tabular-nums">{value}</span>
+      <span className="text-right text-sm tabular-nums text-muted-foreground">{value}</span>
     </div>
   );
 }
@@ -66,11 +66,11 @@ export function ProductAnalyticsPanel() {
     >
       <div className="grid gap-6 px-4 pb-4 lg:grid-cols-3">
         <div>
-          <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">North star</h3>
+          <h3 className="mb-1 text-xs font-medium text-muted-foreground">North star</h3>
           <p className="mb-2 text-xs text-muted-foreground">{m.north_star.definition}</p>
           <Row label="All time" value={m.north_star.all_time} />
           <Row label="Last 30 days" value={m.north_star.last_30_days} />
-          <h3 className="mb-1 mt-4 text-xs font-medium uppercase tracking-wide text-muted-foreground">Adoption</h3>
+          <h3 className="mb-1 mt-4 text-xs font-medium text-muted-foreground">Adoption</h3>
           <Row label="Activation rate" value={pct(a.activation_rate)} note="Users with a finished live experiment that had at least one qualifying task." />
           <Row label="Daily / weekly / monthly active users" value={`${a.daily_active_users} / ${a.weekly_active_users} / ${a.monthly_active_users}`} />
           <Row label="Week-1 retention" value={a.retention_eligible_users ? pct(a.week1_retention) : "Needs 14 days of history"} />
@@ -78,13 +78,13 @@ export function ProductAnalyticsPanel() {
           <Row label="Experiments per active user (30 days)" value={num(a.experiments_per_active_user_30d)} />
         </div>
         <div>
-          <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Feature adoption, last 30 days</h3>
+          <h3 className="mb-1 text-xs font-medium text-muted-foreground">Feature adoption, last 30 days</h3>
           {Object.entries(a.feature_adoption_30d).map(([f, v]) => (
             <Row key={f} label={f} value={v.share == null ? NONE : `${v.users} user${v.users === 1 ? "" : "s"} · ${pct(v.share)}`} />
           ))}
         </div>
         <div>
-          <h3 className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Business value (measured on validation runs)</h3>
+          <h3 className="mb-1 text-xs font-medium text-muted-foreground">Business value (measured on validation runs)</h3>
           <Row label="Cost per success reduction" value={med(b.verified_cost_per_success_reduction_pct, "%")} />
           <Row label="Recommendations accepted / validated" value={`${b.recommendations_accepted} / ${b.recommendations_validated}`} />
           <Row label="Quality change" value={med(b.quality_change_points, " pts", 100)} />

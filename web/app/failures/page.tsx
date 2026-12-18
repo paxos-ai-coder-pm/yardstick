@@ -1,12 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
 import { useAppState } from "@/components/app-state";
 import { base, Chart, useChartTheme } from "@/components/chart";
-import { Empty, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, Stat } from "@/components/ui-bits";
+import { Empty, ErrorNote, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, Stat } from "@/components/ui-bits";
 import { ARCH_NAMES, date, label, num, pct } from "@/lib/format";
-import { useApi } from "@/lib/use-api";
+import { useApi, useSourceState } from "@/lib/use-api";
 
 const SOURCE: Record<string, string> = {
   provider: "Provider error", runner: "Agent runner", grader: "Grader", judge: "LLM judge", communication: "Between agents",
@@ -15,11 +14,11 @@ const SOURCE: Record<string, string> = {
 
 export default function FailuresPage() {
   const { source } = useAppState();
-  const [exp, setExp] = useState("");
-  const [arch, setArch] = useState("");
+  const [exp, setExp] = useSourceState(source, "");
+  const [arch, setArch] = useSourceState(source, "");
   const opts = useApi<any>(`/api/dashboard/filters?source=${source}`).data;
   const qs = new URLSearchParams({ source, ...(exp ? { experiment_id: exp } : {}), ...(arch ? { architecture: arch } : {}) });
-  const { data } = useApi<any>(`/api/failures?${qs}`);
+  const { data, error } = useApi<any>(`/api/failures?${qs}`);
   const t = useChartTheme();
 
   const b = t ? base(t) : null;
@@ -33,7 +32,7 @@ export default function FailuresPage() {
     ...b, grid: { ...b.grid, top: 8 }, tooltip: { ...b.tooltip, trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v: number) => pct(v) },
     xAxis: { ...b.xAxis, type: "category", data: rows.map((r) => name(r.key)), axisLabel: { ...b.xAxis.axisLabel, interval: 0, rotate: rows.length > 5 ? 30 : 0 } },
     yAxis: { ...b.yAxis, type: "value", max: 1, axisLabel: { ...b.yAxis.axisLabel, formatter: (v: number) => `${Math.round(v * 100)}%` } },
-    series: [{ type: "bar", barMaxWidth: 32, data: rows.map((r) => r.rate), itemStyle: { color: t.warning, borderRadius: [3, 3, 0, 0] } }],
+    series: [{ type: "bar", barMaxWidth: 32, data: rows.map((r) => r.rate), itemStyle: { color: t.muted, opacity: 0.55, borderRadius: [3, 3, 0, 0] } }],
   } : null;
   const types: string[] = data ? data.by_type.map((x: any) => x.type) : [];
   const stackOpt = data && t && b ? {
@@ -64,7 +63,7 @@ export default function FailuresPage() {
         </NativeSelect>
         {source === "demo" && <SimulatedBadge className="self-center" />}
       </div>
-      {!data ? <Loading /> : data.attempted === 0 ? (
+      {error && !data ? <ErrorNote error={error} /> : !data ? <Loading /> : data.attempted === 0 ? (
         <Empty title="No finished runs yet">Failures appear here once experiment runs finish.</Empty>
       ) : (
         <div className="space-y-4">
@@ -115,7 +114,7 @@ export default function FailuresPage() {
                           <td className="py-2"><Link className="font-mono text-xs text-primary hover:underline" href={`/traces/${r.id}`}>#{r.id}</Link></td>
                           <td className="py-2"><span className="font-mono text-xs text-muted-foreground">{r.task_key}</span> {r.task_name}</td>
                           <td className="py-2 text-xs">{ARCH_NAMES[r.architecture] ?? r.architecture}<div className="text-muted-foreground">{r.model}</div></td>
-                          <td className="py-2"><Pill tone="danger">{r.failure_label}</Pill></td>
+                          <td className="py-2"><Pill>{r.failure_label}</Pill></td>
                           <td className="py-2 text-xs">{r.location ?? "—"}</td>
                           <td className="max-w-[340px] py-2 text-xs text-muted-foreground"><span className="line-clamp-2">{r.summary}</span></td>
                           <td className="py-2 text-xs text-muted-foreground">{date(r.finished_at)}</td>

@@ -393,7 +393,19 @@
               "description",
               "quantity",
               "amount"
-            ]
+            ],
+            "properties": {
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer"
+              },
+              "amount": {
+                "type": "number"
+              }
+            }
           }
         },
         "expected_items": [

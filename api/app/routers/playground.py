@@ -12,7 +12,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db, session_scope
-from ..experiments.pricing import cost_of, current_price, get_budget, month_spend, record_spend
+from ..experiments.pricing import (
+    BudgetExceeded,
+    cost_of,
+    current_price,
+    get_budget,
+    record_spend,
+    reserve_spend,
+    worst_case_input_tokens,
+)
 from ..models import AuditLog, PlaygroundRun, SavedPrompt
 from ..providers import CompletionRequest, ProviderError, get_provider
 
@@ -50,7 +58,7 @@ async def _call(t: Target, body: PlaygroundBody, price) -> dict:
         attempt += 1
         try:
             c = await provider.complete(req)
-            cost = cost_of(price, c.input_tokens, c.output_tokens)
+            cost = cost_of(price, c.input_tokens, c.output_tokens, c.cached_input_tokens)
             return {"ok": True, "text": c.text, "input_tokens": c.input_tokens, "output_tokens": c.output_tokens,
                     "latency_ms": c.latency_ms, "cost_usd": cost, "attempts": attempt}
         except ProviderError as e:
@@ -68,29 +76,36 @@ async def run(body: PlaygroundBody, db: Session = Depends(get_db)):
     if unpriced:
         raise HTTPException(409, {"message": "No price is set for " + ", ".join(unpriced)
                                   + ". Enter one in Settings before running a paid model."})
-    est = sum(cost_of(p, len(body.system_prompt + body.user_prompt) // 4 + 50, body.max_tokens) or 0 for p in prices)
+    tin = worst_case_input_tokens(body.system_prompt, body.user_prompt)
+    est = sum(cost_of(p, tin, body.max_tokens) or 0 for p in prices)
     b = get_budget(db)
     if est > body.execution_budget_usd:
         raise HTTPException(409, {"message": f"Worst-case cost ${est:.4f} is over this run's ${body.execution_budget_usd:.2f} budget."})
-    if est > b.monthly_cap_usd - month_spend(db):
-        raise HTTPException(409, {"message": "This run would go over the monthly budget cap."})
     if est > b.confirm_threshold_usd and not body.confirm:
         raise HTTPException(409, {"message": f"Worst-case cost ${est:.2f} needs confirmation.", "needs_confirmation": True,
                                   "estimate_usd": est})
-    results = await asyncio.gather(*(_call(t, body, p) for t, p in zip(body.targets, prices)))
-    out = []
-    with session_scope() as s:
-        for t, r in zip(body.targets, results):
-            pr = PlaygroundRun(provider_key=t.provider_key, model_id=t.model_id,
-                               config=body.model_dump(exclude={"targets", "confirm"}), output=r.get("text", ""),
-                               error=r.get("error"), input_tokens=r["input_tokens"], output_tokens=r["output_tokens"],
-                               latency_ms=r["latency_ms"], cost_usd=r["cost_usd"])
-            s.add(pr)
-            s.flush()
-            record_spend(s, r["cost_usd"], "playground")
-            out.append({"id": pr.id, **t.model_dump(), **r,
-                        "price_verified": None if current_price(s, t.provider_key, t.model_id) is None
-                        else current_price(s, t.provider_key, t.model_id).verified})
+    # Hold the worst case against the monthly cap, together with any experiment calls running now.
+    try:
+        hold = reserve_spend(est)
+    except BudgetExceeded:
+        raise HTTPException(409, {"message": "This run would go over the monthly budget cap."}) from None
+    try:
+        results = await asyncio.gather(*(_call(t, body, p) for t, p in zip(body.targets, prices)))
+        out = []
+        with session_scope() as s:
+            for t, r in zip(body.targets, results):
+                pr = PlaygroundRun(provider_key=t.provider_key, model_id=t.model_id,
+                                   config=body.model_dump(exclude={"targets", "confirm"}), output=r.get("text", ""),
+                                   error=r.get("error"), input_tokens=r["input_tokens"],
+                                   output_tokens=r["output_tokens"], latency_ms=r["latency_ms"], cost_usd=r["cost_usd"])
+                s.add(pr)
+                s.flush()
+                record_spend(s, r["cost_usd"], "playground")
+                out.append({"id": pr.id, **t.model_dump(), **r,
+                            "price_verified": None if current_price(s, t.provider_key, t.model_id) is None
+                            else current_price(s, t.provider_key, t.model_id).verified})
+    finally:
+        hold.release()  # session_scope has committed the actual costs by now
     return {"results": out}
 
 

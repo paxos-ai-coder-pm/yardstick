@@ -1,17 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
 import { FileText } from "lucide-react";
 import { useAppState } from "@/components/app-state";
 import { ReportSections } from "@/components/report-view";
 import { Empty, ErrorNote, Loading, NativeSelect, PageHeader, Panel, SimulatedBadge } from "@/components/ui-bits";
-import { useApi } from "@/lib/use-api";
+import { useApi, useSourceState } from "@/lib/use-api";
 
 export default function SummaryPage() {
   const { source } = useAppState();
   const exps = useApi<any[]>(`/api/finance/experiments?source=${source}`).data;
-  const [expId, setExpId] = useState("");
+  // The selected experiment belongs to the source it was picked under; switching source clears it.
+  const [expId, setExpId] = useSourceState(source, "");
   const { data, error } = useApi<any>(`/api/summary?source=${source}${expId ? `&experiment_id=${expId}` : ""}`);
   return (
     <div>
@@ -35,8 +35,8 @@ export default function SummaryPage() {
         <Empty title="Nothing to summarize yet">Run an experiment{source === "live" ? ", or switch to demo data" : ""}.</Empty>
       ) : (
         <Panel>
-          <div className="mx-auto max-w-4xl">
-            <h2 className="font-heading text-xl font-semibold">{data.experiment.name}</h2>
+          <div className="max-w-4xl">
+            <h2 className="text-xl font-medium">{data.experiment.name}</h2>
             <p className="mb-5 text-xs text-muted-foreground">Built from stored results with fixed rules. No figure here is written by a model.</p>
             <ReportSections sections={data.sections} />
           </div>

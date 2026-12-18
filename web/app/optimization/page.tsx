@@ -127,7 +127,7 @@ export default function OptimizationPage() {
                 <Box title="Best for this objective" value={<span className="text-base">{res.best?.label ?? "None feasible"}</span>} sub={res.best ? `score ${res.best.score.toFixed(2)}` : "see limiting factors"} tone={res.best ? "success" : "danger"} />
               </div>
               {res.limiting_factors.length > 0 && (
-                <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-sm">
+                <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-sm">
                   <div className="mb-1 flex items-center gap-1.5 font-medium text-destructive"><TriangleAlert className="size-4" /> No configuration satisfies every constraint</div>
                   <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">{res.limiting_factors.map((x: string) => <li key={x}>{x}</li>)}</ul>
                 </div>
@@ -173,7 +173,7 @@ function Box({ title, value, sub, tone }: { title: string; value: React.ReactNod
   return (
     <div className="rounded-xl border bg-card p-4">
       <div className="text-xs text-muted-foreground">{title}</div>
-      <div className="tabular mt-1 font-heading text-xl font-semibold">{value}</div>
+      <div className="tabular mt-1 font-mono text-xl font-medium">{value}</div>
       {sub && <div className={cn("text-xs", tone === "success" ? "text-success" : tone === "danger" ? "text-destructive" : "text-muted-foreground")}>{sub}</div>}
     </div>
   );

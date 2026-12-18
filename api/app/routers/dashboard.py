@@ -89,18 +89,27 @@ def costs(source: str = Query("live", pattern="^(demo|live|imported)$"), db: Ses
     from ..models import BudgetLedger
 
     runs = [r for r in load_runs(db, source) if r["status"] in ("succeeded", "failed")]
-    by_model: dict[str, dict] = defaultdict(lambda: {"cost": 0.0, "runs": 0, "successes": 0, "unpriced": 0, "tokens": 0})
-    by_exp: dict[str, dict] = defaultdict(lambda: {"cost": 0.0, "runs": 0, "successes": 0, "experiment_id": None})
+    # Grouped by stable identities: provider and model (the same model ID can exist at two providers),
+    # and experiment ID (two experiments can share a name). Names are only labels.
+    by_model: dict[tuple, dict] = defaultdict(lambda: {"cost": 0.0, "runs": 0, "successes": 0, "unpriced": 0, "tokens": 0})
+    by_exp: dict[int, dict] = defaultdict(lambda: {"cost": 0.0, "runs": 0, "successes": 0, "unpriced": 0})
     for r in runs:
-        m = by_model[r["model"]]
-        e = by_exp[r["experiment"]]
-        e["experiment_id"] = r["experiment_id"]
+        m = by_model[(r["provider"], r["model"])]
+        m["model"], m["provider"] = r["model"], r["provider"]
+        e = by_exp[r["experiment_id"]]
+        e["experiment"], e["experiment_id"] = r["experiment"], r["experiment_id"]
         for g in (m, e):
             g["runs"] += 1
             g["successes"] += bool(r["success"])
             g["cost"] += r["cost_usd"] or 0.0
+            # Unknown cost (unpriced, or subscription work) is not zero: it makes the total incomplete.
+            g["unpriced"] += r["cost_usd"] is None
         m["tokens"] += r["input_tokens"] + r["output_tokens"]
-        m["unpriced"] += r["cost_usd"] is None
+
+    def row(v: dict) -> dict:
+        complete = v["unpriced"] == 0
+        return {**v, "cost_complete": complete,
+                "cost_per_success": v["cost"] / v["successes"] if complete and v["successes"] else None}
     ledger = []
     if source == "live":
         ledger = [{"id": l.id, "experiment_id": l.experiment_id, "run_id": l.run_id, "source": l.source,
@@ -108,10 +117,8 @@ def costs(source: str = Query("live", pattern="^(demo|live|imported)$"), db: Ses
                   for l in db.execute(select(BudgetLedger).order_by(BudgetLedger.id.desc()).limit(100)).scalars()]
     b = get_budget(db)
     return {
-        "by_model": [{"model": k, **v, "cost_per_success": v["cost"] / v["successes"] if v["successes"] else None}
-                     for k, v in sorted(by_model.items(), key=lambda kv: -kv[1]["cost"])],
-        "by_experiment": [{"experiment": k, **v, "cost_per_success": v["cost"] / v["successes"] if v["successes"] else None}
-                          for k, v in sorted(by_exp.items(), key=lambda kv: -kv[1]["cost"])],
+        "by_model": [row(v) for v in sorted(by_model.values(), key=lambda v: -v["cost"])],
+        "by_experiment": [row(v) for v in sorted(by_exp.values(), key=lambda v: -v["cost"])],
         "ledger": ledger,
         "budget": {**b.__dict__, "month_spend_usd": month_spend(db)},
         "note": "API costs only. Electricity, hardware and human review costs are modeled in Phase 2.",

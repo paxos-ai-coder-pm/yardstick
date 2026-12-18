@@ -52,13 +52,23 @@ def to_json(content: dict) -> bytes:
     return json.dumps(content, indent=2, default=str).encode()
 
 
+def source_label(content: dict) -> str:
+    """Where a report's numbers come from: simulated, imported from another tool, or measured live."""
+    src = content.get("data_source") or (content.get("experiment") or {}).get("data_source")
+    if content.get("simulated") or src == "demo":
+        return "simulated (demo)"
+    if src == "imported":
+        return "imported runs (subscription work, no metered cost)"
+    return "live runs"
+
+
 def to_csv(content: dict) -> bytes:
     """Every table in the report, one after another: section, table and the table's own columns."""
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Report", content["title"]])
     w.writerow(["Generated", content["generated_at"]])
-    w.writerow(["Data", "simulated (demo)" if content.get("simulated") else "live runs"])
+    w.writerow(["Data", source_label(content)])
     for sec in content["sections"]:
         for p in sec.get("paragraphs", []):
             w.writerow([])
@@ -85,7 +95,7 @@ def to_xlsx(content: dict) -> bytes:
     ws["A1"] = content["title"]
     ws["A1"].font = Font(bold=True, size=14)
     ws["A2"] = f"Generated {content['generated_at'][:19].replace('T', ' ')} UTC · " + (
-        "SIMULATED DATA" if content.get("simulated") else "live runs")
+        "SIMULATED DATA" if content.get("simulated") else source_label(content))
     row = 4
     for sec in content["sections"]:
         ws.cell(row, 1, sec["title"]).font = Font(bold=True, size=12)
@@ -256,7 +266,7 @@ def to_pdf(content: dict) -> bytes:
 
     story = [Paragraph(escape(content["title"]), st["title"]),
              Paragraph(f"Generated {gen} · experiment {content['experiment']['id']} · "
-                       + ("simulated demo data" if content.get("simulated") else "measured on live runs"), st["sub"])]
+                       + ("simulated demo data" if content.get("simulated") else source_label(content)), st["sub"])]
     for i, sec in enumerate(content["sections"]):
         if i in (3, 7):  # methodology and financial analysis start on a new page
             story.append(PageBreak())

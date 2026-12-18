@@ -51,7 +51,7 @@ export default function BenchmarksPage() {
                       <td className="py-2"><span className="font-mono text-xs text-muted-foreground">{t.task_key}</span> {t.name}</td>
                       <td className="py-2 text-xs">{label(t.category)}</td>
                       <td className="py-2 text-xs">{label(t.difficulty)}</td>
-                      <td className="py-2">{t.deterministic ? <Pill tone="success">{label(t.eval_method)}</Pill> : <Pill tone="warning">LLM judge</Pill>}</td>
+                      <td className="py-2">{t.deterministic ? <Pill>{label(t.eval_method)}</Pill> : <Pill tone="warning">LLM judge</Pill>}</td>
                       <td className="py-2">{t.split === "holdout" ? <Pill tone="info">holdout</Pill> : <Pill>dev</Pill>}</td>
                     </tr>
                   ))}
@@ -120,16 +120,16 @@ function TaskDrawer({ id, onClose }: { id: number; onClose: () => void }) {
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
       <div className="h-full w-full max-w-xl overflow-y-auto border-l bg-background p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Task detail">
         <div className="mb-3 flex items-start justify-between">
-          <h2 className="font-heading text-lg font-semibold">{data ? `${data.task_key} ${data.name}` : "Task"}</h2>
+          <h2 className="text-lg font-medium">{data ? `${data.task_key} ${data.name}` : "Task"}</h2>
           <button onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-secondary"><X className="size-4" /></button>
         </div>
         {!data ? <Loading /> : (
           <div className="space-y-4 text-sm">
-            <div className="flex flex-wrap gap-1.5"><Pill>{label(data.category)}</Pill><Pill>{label(data.difficulty)}</Pill><Pill tone={data.deterministic ? "success" : "warning"}>{label(data.eval_method)}</Pill><Pill tone={data.split === "holdout" ? "info" : "muted"}>{data.split}</Pill></div>
+            <div className="flex flex-wrap gap-1.5"><Pill>{label(data.category)}</Pill><Pill>{label(data.difficulty)}</Pill><Pill tone={data.deterministic ? "muted" : "warning"}>{label(data.eval_method)}</Pill><Pill tone={data.split === "holdout" ? "info" : "muted"}>{data.split}</Pill></div>
             {[["Description", data.description], ["Acceptance criteria", data.acceptance_criteria], ["Reference answer", data.reference_answer]].map(([t, v]) => (
               <section key={t}><h3 className="mb-1 text-xs font-medium text-muted-foreground">{t}</h3><pre className="whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-[12px]">{v}</pre></section>
             ))}
-            <section><h3 className="mb-1 text-xs font-medium text-muted-foreground">Grader configuration</h3><pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-[11px]">{JSON.stringify(data.eval_config, null, 2)}</pre></section>
+            <section><h3 className="mb-1 text-xs font-medium text-muted-foreground">Grader configuration</h3><pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-card p-2 font-mono text-xs">{JSON.stringify(data.eval_config, null, 2)}</pre></section>
             <p className="text-xs text-muted-foreground">Agents only ever see the description. The reference answer and grader settings stay with the evaluation engine.</p>
           </div>
         )}

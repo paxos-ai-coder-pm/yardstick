@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Bot, Eye, Pause, Play, RotateCcw, Sparkles } from "lucide-react";
+import { Bot, Eye, MessageSquareText, Pause, Play, RotateCcw } from "lucide-react";
 import { AgentGraph, type AgentState } from "@/components/agent-graph";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -132,16 +132,16 @@ export function RunView({ id, compact = false }: { id: number; compact?: boolean
                   </li>
                 ))}
               </ul>
-              {primary?.details && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-background/50 p-2 font-mono text-[11px] text-muted-foreground">{JSON.stringify(primary.details, null, 2)}</pre>}
+              {primary?.details && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-background/50 p-2 font-mono text-xs text-muted-foreground">{JSON.stringify(primary.details, null, 2)}</pre>}
             </>
           )}
         </Panel>
         <Panel title="Task and final answer">
           <h3 className="mb-1 text-xs font-medium text-muted-foreground">Task</h3>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-background/50 p-2 font-mono text-[11.5px]">{data.task.description}</pre>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-background/50 p-2 font-mono text-xs">{data.task.description}</pre>
           {data.task.acceptance_criteria && <><h3 className="mb-1 mt-3 text-xs font-medium text-muted-foreground">Acceptance criteria</h3><p className="text-xs">{data.task.acceptance_criteria}</p></>}
           <h3 className="mb-1 mt-3 text-xs font-medium text-muted-foreground">Final answer</h3>
-          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-background/50 p-2 font-mono text-[11.5px]">{data.final_output || "(none)"}</pre>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-background/50 p-2 font-mono text-xs">{data.final_output || "(none)"}</pre>
         </Panel>
       </div>
     </div>
@@ -169,8 +169,8 @@ function Classification({ run, onExplained }: { run: any; onExplained: () => voi
       <div className="grid gap-4 lg:grid-cols-3">
         <div>
           <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium"><Eye className="size-3.5" /> Observed <Pill tone="success">from recorded data</Pill></div>
-          <ul className="space-y-1.5 text-[12.5px]">
-            {a.observed.map((o: string, i: number) => <li key={i} className="rounded bg-background/50 px-2 py-1.5 font-mono text-[11.5px] leading-relaxed">{o}</li>)}
+          <ul className="space-y-1.5 text-[13px]">
+            {a.observed.map((o: string, i: number) => <li key={i} className="rounded bg-background/50 px-2 py-1.5 font-mono text-xs leading-relaxed">{o}</li>)}
           </ul>
         </div>
         <div>
@@ -180,11 +180,11 @@ function Classification({ run, onExplained }: { run: any; onExplained: () => voi
           <p className="text-[13px] text-muted-foreground">{a.corrective_action}</p>
         </div>
         <div>
-          <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium"><Sparkles className="size-3.5" /> AI explanation <Pill tone="warning">AI-generated, can be wrong</Pill></div>
+          <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium"><MessageSquareText className="size-3.5" /> AI explanation <span className="font-normal text-muted-foreground">· generated, can be wrong</span></div>
           {a.ai_explanation ? (
             <>
               <p className="whitespace-pre-wrap text-[13px]">{a.ai_explanation}</p>
-              <p className="mt-2 text-[11px] text-muted-foreground">Written by {a.ai_model} from the evidence on this page{a.ai_cost_usd ? ` · ${usd(a.ai_cost_usd)}` : ""}.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Written by {a.ai_model} from the evidence on this page{a.ai_cost_usd ? ` · ${usd(a.ai_cost_usd)}` : ""}.</p>
               {!demo && <Button size="xs" variant="ghost" className="mt-1" onClick={explain} disabled={busy}>Regenerate</Button>}
             </>
           ) : data_source_not_live(run) ? (
@@ -192,8 +192,8 @@ function Classification({ run, onExplained }: { run: any; onExplained: () => voi
           ) : (
             <>
               <p className="text-sm text-muted-foreground">Ask a model to read the trace and suggest a cause. It sees the same evidence shown here, and its answer stays separate from the rule-based analysis.</p>
-              <Button size="sm" variant="outline" className="mt-2" onClick={explain} disabled={busy}><Sparkles /> {busy ? "Writing…" : "Explain with AI"}</Button>
-              <p className="mt-1 text-[11px] text-muted-foreground">A paid call, usually under $0.01, counted against the monthly cap.</p>
+              <Button size="sm" variant="outline" className="mt-2" onClick={explain} disabled={busy}><MessageSquareText /> {busy ? "Writing…" : "Explain with AI"}</Button>
+              <p className="mt-1 text-xs text-muted-foreground">A paid call, usually under $0.01, counted against the monthly cap.</p>
             </>
           )}
         </div>
@@ -242,7 +242,7 @@ function RegradeBar({ id, broken, onDone }: { id: number; broken: boolean; onDon
     }
   }
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3", broken ? "border-warning/30 bg-warning/8" : "bg-card")}>
+    <div className={cn("flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3", broken ? "border-warning/25 bg-warning/[0.04]" : "bg-card")}>
       <p className={cn("text-sm", !broken && "text-muted-foreground")}>{broken ? "The grader broke on this run, so it says nothing about the model and is left out of headline success and quality. Grade the stored answer again without re-running the agents." : "Graded by an LLM judge. You can grade the stored answer again, for example after changing the judge, without re-running the agents. A paid judge call."}</p>
       <Button size="sm" variant="outline" onClick={go} disabled={busy}><RotateCcw /> {busy ? "Grading…" : "Grade again"}</Button>
     </div>
@@ -387,7 +387,7 @@ function Timeline({ traces, spec, onSelect }: { traces: Trace[]; spec: ArchSpec 
             <span className="tabular text-right text-muted-foreground">{secs(end - start)}</span>
           </button>
         ))}
-        <div className="grid grid-cols-[140px_minmax(0,1fr)_70px] gap-3 text-[10.5px] text-muted-foreground"><span /><span className="flex justify-between"><span>0 s</span><span>{secs(total)}</span></span><span /></div>
+        <div className="grid grid-cols-[140px_minmax(0,1fr)_70px] gap-3 text-xs text-muted-foreground"><span /><span className="flex justify-between"><span>0 s</span><span>{secs(total)}</span></span><span /></div>
       </div>
     </Panel>
   );
@@ -407,7 +407,7 @@ function StepBody({ t, spec }: { t: Trace; spec: ArchSpec | null }) {
       {t.attempt_log?.length > 0 && (
         <div>
           <div className="mb-1 font-medium text-muted-foreground">Retry history</div>
-          <table className="w-full text-[11.5px]">
+          <table className="w-full text-xs">
             <thead className="text-left text-muted-foreground"><tr><th className="font-normal">Attempt</th><th className="font-normal">Started</th><th className="font-normal">Outcome</th><th className="font-normal">Tokens</th><th className="font-normal">Detail</th></tr></thead>
             <tbody className="divide-y">
               {t.attempt_log.map((a, i) => (
@@ -424,9 +424,9 @@ function StepBody({ t, spec }: { t: Trace; spec: ArchSpec | null }) {
         </div>
       )}
       {t.input_messages?.map((m, j) => (
-        <div key={j}><div className="mb-0.5 text-muted-foreground">{m.role} input</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-background/50 p-2 font-mono text-[11px]">{m.content}</pre></div>
+        <div key={j}><div className="mb-0.5 text-muted-foreground">{m.role} input</div><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-background/50 p-2 font-mono text-xs">{m.content}</pre></div>
       ))}
-      <div><div className="mb-0.5 text-muted-foreground">output</div><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-background/50 p-2 font-mono text-[11px]">{t.output || "(empty)"}</pre></div>
+      <div><div className="mb-0.5 text-muted-foreground">output</div><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded bg-background/50 p-2 font-mono text-xs">{t.output || "(empty)"}</pre></div>
     </div>
   );
 }

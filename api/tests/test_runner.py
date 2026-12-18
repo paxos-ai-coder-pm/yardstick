@@ -56,7 +56,7 @@ async def test_retryable_errors_are_retried(monkeypatch):
 
 
 async def test_budget_check_stops_the_run():
-    async def broke():
+    async def broke(model, est_in, max_out):
         raise BudgetExhausted("cap reached")
 
     r = await run_architecture(BUILTINS["two"][1], "t", MockProvider(), "m", budget_check=broke)

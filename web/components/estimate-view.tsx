@@ -28,7 +28,7 @@ export function EstimateView({ e }: { e: Estimate }) {
       ) : (
         <p className="text-xs text-muted-foreground">No judge-graded tasks in this run.</p>
       )}
-      <p className="text-[11px] text-muted-foreground">{e.assumptions}</p>
+      <p className="text-xs text-muted-foreground">{e.assumptions}</p>
     </div>
   );
 }

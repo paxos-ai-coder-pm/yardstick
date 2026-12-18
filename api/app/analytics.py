@@ -86,6 +86,7 @@ def run_metrics(runs: list[dict], full_ci: bool = False, ci: bool | str = True) 
         "latency_p50_ci": bootstrap_percentile_ci(lat, 50) if full_ci else None,
         "latency_p95_ms": pct(lat, 95),
         "latency_p99_ms": pct(lat, 99),
+        "latency_max_ms": max(lat) if lat else None,
         "input_tokens": sum(r["input_tokens"] for r in attempted),
         "output_tokens": sum(r["output_tokens"] for r in attempted),
         "failure_rate": safe_div(sum(1 for r in attempted if not r["success"]), len(attempted)),
@@ -106,7 +107,7 @@ def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
     R, A, T, E = ExperimentRun, ExperimentArm, BenchmarkTask, Experiment
     cols = (R.id, E.id.label("experiment_id"), E.name.label("experiment"), A.id.label("arm_id"), A.label.label("arm"),
             A.provider_key.label("provider"), A.model_id.label("model"), AgentConfiguration.architecture,
-            T.id.label("task_id"), T.category, T.difficulty, R.status, R.success, R.quality_score,
+            T.id.label("task_id"), T.category, T.difficulty, T.split, R.status, R.success, R.quality_score,
             R.grading_confidence, R.latency_ms, R.cost_usd, R.cost_verified, R.input_tokens, R.output_tokens,
             R.retries, R.failure_type, R.repetition, R.cost_basis, R.source_system, R.reported_cost_usd,
             R.finished_at, R.started_at, E.created_at)
@@ -116,10 +117,13 @@ def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
         .join(BenchmarkTask, BenchmarkTask.id == ExperimentRun.task_id)
         .join(Experiment, Experiment.id == ExperimentRun.experiment_id)
         .join(AgentConfiguration, AgentConfiguration.id == ExperimentArm.agent_configuration_id)
-        .where(ExperimentRun.data_source == source, Experiment.archived.is_(False))
+        .where(ExperimentRun.data_source == source)
     )
     if f.get("experiment_id"):
+        # An experiment asked for by ID is shown even when archived: archiving hides it from lists, not history.
         q = q.where(Experiment.id == int(f["experiment_id"]))
+    else:
+        q = q.where(Experiment.archived.is_(False))
     if f.get("provider"):
         q = q.where(ExperimentArm.provider_key == f["provider"])
     if f.get("model"):
@@ -144,6 +148,13 @@ def load_runs(db: Session, source: str, f: dict | None = None) -> list[dict]:
         d.pop("created_at")
         out.append(d)
     return out
+
+
+def _group_by(runs: list[dict], key) -> dict:
+    g: dict = defaultdict(list)
+    for r in runs:
+        g[key(r)].append(r)
+    return g
 
 
 def _group(runs: list[dict], key: str) -> dict[str, list[dict]]:
@@ -187,7 +198,9 @@ def dashboard(db: Session, source: str, f: dict | None = None) -> dict:
         p["pareto"] = p["label"] in front
 
     leaderboard = []
-    for model, rs in _group(runs, "model").items():
+    # One row per provider and model: the same model ID at two providers is two different services.
+    for _, rs in _group_by(runs, lambda r: (r["provider"], r["model"])).items():
+        model = rs[0]["model"]
         m = run_metrics(rs, ci="success")
         leaderboard.append({"model": model, "provider": rs[0]["provider"], **{k: m[k] for k in (
             "success_rate", "success_rate_ci", "quality", "cost_per_success", "latency_p50_ms", "latency_p95_ms",
@@ -232,8 +245,9 @@ def dashboard(db: Session, source: str, f: dict | None = None) -> dict:
             yr = last.year + (last.month - 1 + i) // 12
             forecast.append({"month": f"{yr}-{mo:02d}", "projected_usd": max(0.0, float(intercept + slope * (len(y) - 1 + i)))})
 
-    tokens_by_model = [{"model": m, "input": sum(r["input_tokens"] for r in rs),
-                        "output": sum(r["output_tokens"] for r in rs)} for m, rs in _group(runs, "model").items()]
+    tokens_by_model = [{"model": rs[0]["model"], "provider": rs[0]["provider"],
+                        "input": sum(r["input_tokens"] for r in rs), "output": sum(r["output_tokens"] for r in rs)}
+                       for rs in _group_by(runs, lambda r: (r["provider"], r["model"])).values()]
 
     run_ids = [r["id"] for r in runs if r["status"] in ATTEMPTED]
     agents = []

@@ -6,10 +6,12 @@ API fee, which is a known zero, not a missing price.
 
 from __future__ import annotations
 
+import itertools
+import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -34,7 +36,9 @@ def current_price(db: Session, provider_key: str, model_id: str) -> Price | None
         select(ModelPricing)
         .join(Model, Model.id == ModelPricing.model_id)
         .join(Provider, Provider.id == Model.provider_id)
-        .where(Provider.key == provider_key, Model.model_id == model_id)
+        .where(Provider.key == provider_key, Model.model_id == model_id,
+               # A price takes effect on its effective date, not when it is entered.
+               or_(ModelPricing.effective_date.is_(None), ModelPricing.effective_date <= date.today()))
         .order_by(ModelPricing.effective_date.desc(), ModelPricing.id.desc())
         .limit(1)
     ).scalar_one_or_none()
@@ -95,3 +99,62 @@ def record_spend(db: Session, amount: float | None, source: str, experiment_id: 
         return
     db.add(BudgetLedger(experiment_id=experiment_id, run_id=run_id, source=source, amount_usd=amount,
                         month=month_key()))
+
+
+# ---------------------------------------------------------------- spend reservations
+#
+# A paid call reserves its worst-case cost against every cap before it is sent, and releases the
+# reservation once its actual cost is in the ledger. Calls running at the same time therefore see
+# each other's spend, so together they can't pass a cap. Reservations live in this process: the
+# API runs one worker, which executes experiments and serves playground and grading calls.
+
+class BudgetExceeded(Exception):
+    pass
+
+
+@dataclass
+class Reservation:
+    id: int
+    amount: float
+    experiment_id: int | None
+
+    def release(self) -> None:
+        with _reserve_lock:
+            _reservations.pop(self.id, None)
+
+
+_reserve_lock = threading.Lock()
+_reservations: dict[int, Reservation] = {}
+_reservation_ids = itertools.count(1)
+
+
+def worst_case_input_tokens(*texts: str) -> int:
+    """A generous token count for prompt text: about 3 characters per token, plus message overhead."""
+    return sum(len(t or "") for t in texts) // 3 + 50
+
+
+def reserve_spend(amount: float, experiment_id: int | None = None,
+                  experiment_limit: float | None = None) -> Reservation:
+    """Hold `amount` against the monthly cap and, for experiment calls, the experiment cap and the
+    experiment's own limit. Raises BudgetExceeded if the call could take spend past any of them."""
+    from ..db import session_scope
+
+    amount = max(0.0, float(amount or 0.0))
+    with _reserve_lock:
+        with session_scope() as db:
+            b = get_budget(db)
+            month = month_spend(db)
+            exp_spent = experiment_spend(db, experiment_id) if experiment_id is not None else 0.0
+        held_month = sum(r.amount for r in _reservations.values())
+        if month + held_month + amount > b.monthly_cap_usd + 1e-12:
+            raise BudgetExceeded(f"Monthly cap of ${b.monthly_cap_usd:.2f} reached")
+        if experiment_id is not None:
+            held = sum(r.amount for r in _reservations.values() if r.experiment_id == experiment_id)
+            total = exp_spent + held + amount
+            if experiment_limit is not None and total > experiment_limit + 1e-12:
+                raise BudgetExceeded(f"This experiment's ${experiment_limit:.2f} spending limit reached")
+            if total > b.experiment_cap_usd + 1e-12:
+                raise BudgetExceeded(f"Experiment cap of ${b.experiment_cap_usd:.2f} reached")
+        r = Reservation(next(_reservation_ids), amount, experiment_id)
+        _reservations[r.id] = r
+        return r

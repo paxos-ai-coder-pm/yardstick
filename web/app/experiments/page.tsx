@@ -37,7 +37,7 @@ export default function ExperimentsPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
               <thead className="text-left text-xs text-muted-foreground">
-                <tr><th className="pb-2 font-normal">Experiment</th><th className="pb-2 font-normal">Configurations</th><th className="pb-2 font-normal">Runs</th><th className="pb-2 font-normal">Created</th><th className="pb-2 font-normal">Status</th></tr>
+                <tr><th className="pb-2 font-normal">Experiment</th><th className="pb-2 pr-6 font-normal">Configurations</th><th className="pb-2 pr-6 text-right font-normal">Runs</th><th className="pb-2 pr-6 font-normal">Created</th><th className="pb-2 font-normal">Status</th></tr>
               </thead>
               <tbody className="divide-y">
                 {data?.map((e) => (
@@ -47,9 +47,9 @@ export default function ExperimentsPage() {
                       {e.data_source === "demo" && <SimulatedBadge className="ml-2" />}<SourceBadge system={e.source_system} className="ml-2" />
                       {e.hypothesis && <div className="max-w-lg truncate text-xs text-muted-foreground">{e.hypothesis}</div>}
                     </td>
-                    <td className="py-2.5 text-xs text-muted-foreground">{e.arms.map((a) => `${ARCH_NAMES[a.architecture] ?? a.architecture} · ${a.model_id}`).join(", ")}</td>
-                    <td className="tabular py-2.5">{num(e.total_runs ?? 0)}</td>
-                    <td className="py-2.5 text-xs">{date(e.created_at)}</td>
+                    <td className="py-2.5 pr-6 text-xs text-muted-foreground">{e.arms.map((a) => `${ARCH_NAMES[a.architecture] ?? a.architecture} · ${a.model_id}`).join(", ")}</td>
+                    <td className="tabular py-2.5 pr-6 text-right font-mono">{num(e.total_runs ?? 0)}</td>
+                    <td className="py-2.5 pr-6 text-xs whitespace-nowrap text-muted-foreground">{date(e.created_at)}</td>
                     <td className="py-2.5"><StatusPill status={e.status} /></td>
                   </tr>
                 ))}

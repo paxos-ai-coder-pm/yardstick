@@ -11,7 +11,7 @@ export function ReportSections({ sections, dense = false }: { sections: Section[
     <div className="space-y-6">
       {sections.map((s) => (
         <section key={s.key} id={`sec-${s.key}`} className="scroll-mt-4">
-          <h2 className={cn("font-heading font-semibold tracking-tight", dense ? "text-base" : "text-lg")}>{s.title}</h2>
+          <h2 className={cn("font-medium", dense ? "text-base" : "text-lg")}>{s.title}</h2>
           <div className="mt-2 space-y-2 text-sm leading-relaxed">
             {s.paragraphs?.map((p, i) => (
               <p key={i} className={cn(p.startsWith("SIMULATED") && "font-medium text-warning")}>{p}</p>
@@ -26,8 +26,8 @@ export function ReportSections({ sections, dense = false }: { sections: Section[
             <div key={i} className="mt-3">
               <h3 className="mb-1.5 text-xs font-medium text-muted-foreground">{t.title}</h3>
               <div className="overflow-x-auto rounded-lg border">
-                <table className="w-full text-[12.5px]">
-                  <thead className="bg-secondary/50 text-left text-[11.5px] text-muted-foreground">
+                <table className="w-full text-[13px]">
+                  <thead className="bg-secondary/50 text-left text-xs text-muted-foreground">
                     <tr>{t.columns.map((c) => <th key={c} className="px-2.5 py-1.5 font-medium">{c}</th>)}</tr>
                   </thead>
                   <tbody className="divide-y align-top">
@@ -37,7 +37,7 @@ export function ReportSections({ sections, dense = false }: { sections: Section[
                   </tbody>
                 </table>
               </div>
-              {t.note && <p className="mt-1 text-[11px] text-muted-foreground">{t.note}</p>}
+              {t.note && <p className="mt-1 text-xs text-muted-foreground">{t.note}</p>}
             </div>
           ))}
         </section>

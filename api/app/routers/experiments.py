@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..agents.routing import route_models
+from ..agents.routing import participating_models
 from ..analytics import comparison
 from ..config import get_settings
 from ..db import SessionLocal, get_db
@@ -111,15 +111,24 @@ def _resolve(db: Session, body: ExperimentBody):
         arms.append((a, cfg))
     if sum(a.is_baseline for a in body.arms) > 1:
         raise HTTPException(400, "Only one arm can be the baseline")
+    if body.task_ids is not None:
+        # A list means exactly these tasks; omit task_ids (null) to run the whole split.
+        if not body.task_ids:
+            raise HTTPException(400, "Select at least one task, or run the whole split.")
     stub = Experiment(dataset_id=body.dataset_id, config={"task_ids": body.task_ids, "split": body.split})
     tasks = selected_tasks(db, stub)
+    if body.task_ids is not None:
+        unknown = sorted(set(body.task_ids) - {t.id for t in tasks})
+        if unknown:
+            raise HTTPException(400, f"Tasks not in this dataset: {', '.join(map(str, unknown[:20]))}")
     if not tasks:
         raise HTTPException(400, "No tasks match the selection")
     judge = None
     has_judge_tasks = any(t.eval_method == "judge" for t in tasks)
     if has_judge_tasks:
         if body.use_judge:
-            tested = {a.model_id for a in body.arms} | {m for _, c in arms for m in route_models(c.spec)}
+            # Every model that writes part of an answer, including per-role overrides and routes.
+            tested = set().union(*(participating_models(c.spec, a.model_id) for a, c in arms))
             judge = pick_judge(db, body, tested)
         if judge is None:
             tasks = [t for t in tasks if t.eval_method != "judge"]
@@ -300,6 +309,11 @@ def cancel(eid: int, db: Session = Depends(get_db)):
         db.query(ExperimentRun).filter(ExperimentRun.experiment_id == e.id,
                                        ExperimentRun.status == "pending").update({"status": "cancelled"})
     db.add(AuditLog(action="experiment.cancel", entity="experiment", entity_id=e.id))
+    if was in ("draft", "paused", "queued"):
+        # No executor pass will finish it, so settle any recommendation it was validating here.
+        from .optimize import finalize_validations
+
+        finalize_validations(db, e.id)
     db.commit()
     events.publish(e.id, {"type": "experiment_status", "status": "cancelled"})
     return get_experiment(eid, db)

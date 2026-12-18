@@ -76,12 +76,11 @@ def get_provider(key: str):
     if key == "openai":
         return OpenAICompatibleProvider("openai", "https://api.openai.com/v1", api_key=s.openai_api_key)
     if key == "gemini":
-        import os
-
+        # Through settings, so a key in .env works the same as one in the environment.
         return OpenAICompatibleProvider(
             "gemini",
             "https://generativelanguage.googleapis.com/v1beta/openai",
-            api_key=os.environ.get("GEMINI_API_KEY"),
+            api_key=s.gemini_api_key,
         )
     if key == "custom":
         if not _custom_base_url:

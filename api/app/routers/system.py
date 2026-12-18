@@ -5,7 +5,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -18,17 +18,31 @@ router = APIRouter(prefix="/api", tags=["system"])
 
 
 @router.get("/health")
-def health():
-    return {"ok": True}
+def health(db: Session = Depends(get_db)):
+    """The API answers; also whether the background worker is alive and the queue is moving, since
+    a stalled worker doesn't stop the API from answering."""
+    from ..experiments.worker import WORKER_STATE
+    from ..models import Job
+
+    enabled = get_settings().worker_enabled
+    try:
+        counts = dict(db.execute(select(Job.status, func.count()).where(Job.status.in_(("queued", "running")))
+                                 .group_by(Job.status)).all())
+        queue = {"queued": counts.get("queued", 0), "running": counts.get("running", 0)}
+        db_ok = True
+    except Exception:  # noqa: BLE001
+        queue, db_ok = None, False
+    worker = {"enabled": enabled, "running": WORKER_STATE["running"], "last_poll": WORKER_STATE["last_poll"],
+              "last_error": WORKER_STATE["last_error"], "consecutive_errors": WORKER_STATE["consecutive_errors"]}
+    healthy = db_ok and (not enabled or (WORKER_STATE["running"] and WORKER_STATE["consecutive_errors"] == 0))
+    return {"ok": True, "healthy": healthy, "database": db_ok, "worker": worker, "queue": queue}
 
 
 def key_status() -> dict:
     s = get_settings()
-    import os
-
     return {"anthropic": bool(s.anthropic_api_key), "openai": bool(s.openai_api_key),
             "deepseek": bool(s.deepseek_api_key),
-            "gemini": bool(os.environ.get("GEMINI_API_KEY")), "lmstudio": True, "custom": True}
+            "gemini": bool(s.gemini_api_key), "lmstudio": True, "custom": True}
 
 
 async def provider_health(key: str) -> tuple[bool, str]:
@@ -135,6 +149,8 @@ class PriceBody(BaseModel):
     model_id: str
     input_per_mtok: float = Field(ge=0, le=1000)
     output_per_mtok: float = Field(ge=0, le=1000)
+    # Price of cached input tokens, when the provider discounts them. Omitted: no cached rate.
+    cached_input_per_mtok: float | None = Field(None, ge=0, le=1000)
     verified: bool = False
     source_note: str = "Entered by user"
     effective_date: date | None = None
@@ -146,7 +162,8 @@ def pricing(db: Session = Depends(get_db)):
                       .join(Provider, Provider.id == Model.provider_id)
                       .order_by(ModelPricing.effective_date.desc())).all()
     return [{"id": pr.id, "provider_key": p.key, "model_id": m.model_id, "input_per_mtok": pr.input_per_mtok,
-             "output_per_mtok": pr.output_per_mtok, "verified": pr.verified, "source_note": pr.source_note,
+             "output_per_mtok": pr.output_per_mtok,
+             "cached_input_per_mtok": pr.cached_input_per_mtok, "verified": pr.verified, "source_note": pr.source_note,
              "effective_date": pr.effective_date.isoformat()} for pr, m, p in rows]
 
 
@@ -163,7 +180,7 @@ def add_price(body: PriceBody, db: Session = Depends(get_db)):
         db.add(model)
         db.flush()
     db.add(ModelPricing(model_id=model.id, input_per_mtok=body.input_per_mtok, output_per_mtok=body.output_per_mtok,
-                        verified=body.verified, source_note=body.source_note,
+                        cached_input_per_mtok=body.cached_input_per_mtok, verified=body.verified, source_note=body.source_note,
                         effective_date=body.effective_date or date.today()))
     db.add(AuditLog(action="pricing.add", entity="model", entity_id=model.id, details=body.model_dump(mode="json")))
     db.commit()
@@ -171,8 +188,9 @@ def add_price(body: PriceBody, db: Session = Depends(get_db)):
 
 
 @router.get("/mode")
-async def mode():
+async def mode(db: Session = Depends(get_db)):
     s = get_settings()
+    custom_url = db.execute(select(Provider.base_url).where(Provider.key == "custom")).scalar_one_or_none()
     live = default_live()
     lm_ok, lm_msg = (False, "Not checked") if s.deepseek_api_key else await provider_health("lmstudio")
     return {
@@ -180,7 +198,13 @@ async def mode():
         "deepseek_key": bool(s.deepseek_api_key),
         "lmstudio_reachable": lm_ok,
         "lmstudio_status": lm_msg,
-        "live_available": bool(s.deepseek_api_key or s.anthropic_api_key) or lm_ok,
+        # Any provider that can run: a hosted key (DeepSeek, Anthropic, OpenAI, Gemini), a configured
+        # custom endpoint, or a reachable LM Studio. The server still checks the selected provider.
+        "live_available": bool(s.deepseek_api_key or s.anthropic_api_key or s.openai_api_key or s.gemini_api_key
+                               or custom_url) or lm_ok,
+        "providers_available": {"deepseek": bool(s.deepseek_api_key), "anthropic": bool(s.anthropic_api_key),
+                                "openai": bool(s.openai_api_key), "gemini": bool(s.gemini_api_key),
+                                "custom": bool(custom_url), "lmstudio": lm_ok},
         "default_provider": live["provider_key"],
         "default_model": live["model_id"],
         "default_judge": live["judge"],

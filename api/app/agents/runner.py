@@ -72,7 +72,25 @@ class RunResult:
 
 EventFn = Callable[[dict], Awaitable[None] | None]
 CostFn = Callable[..., float | None]  # (model, in_tokens, out_tokens, cached_in_tokens=0) -> usd
-BudgetFn = Callable[[], Awaitable[None]]  # raises BudgetExhausted
+# (model, worst-case input tokens, max output tokens) -> a reservation with release(), or None.
+# Raises BudgetExhausted when the call can't be afforded.
+BudgetFn = Callable[[str, int, int], Awaitable[object | None]]
+
+
+def role_setting(role: dict, key: str, default):
+    """A role's own setting, or the run default when the role leaves it unset or cleared (None)."""
+    v = role.get(key)
+    return default if v is None else v
+
+
+def task_text(description: str, input_data: str | None) -> str:
+    """The task as agents, the estimate and the judge all see it: the description plus its input
+    data. Built-in tasks already embed their data in the description, so it isn't repeated."""
+    data = (input_data or "").strip()
+    desc = description or ""
+    if not data or data in desc:
+        return desc
+    return f"{desc.rstrip()}\n\nINPUT DATA\n{data}"
 
 
 def build_task_prompt(task_text: str) -> str:
@@ -169,7 +187,8 @@ async def run_architecture(
                                    "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "error": None,
                                    "output_preview": step.attempt_log[0]["reason"]})
             return step
-        role_retries = int(role.get("max_retries", max_retries))
+        role_retries = int(role_setting(role, "max_retries", max_retries))
+        role_max_tokens = int(role_setting(role, "max_tokens", max_tokens))
         role_budget = role.get("budget_usd")
         status = "planning" if name in ("planner", "manager", "architect") else (
             "reviewing" if "review" in name or "checker" in name or name == "tester" else "executing"
@@ -186,8 +205,10 @@ async def run_architecture(
                 step.status, step.failure_type = "failed", "budget_exhaustion"
                 step.error = f"Agent budget of ${float(role_budget):.4f} reached"
                 break
+            reservation = None
             if budget_check:
-                await budget_check()
+                est_in = (len(role["system"]) + len(user)) // 3 + 50
+                reservation = await budget_check(role_model, est_in, role_max_tokens)
             calls += 1
             call_started = (time.perf_counter() - started) * 1000
             try:
@@ -197,7 +218,7 @@ async def run_architecture(
                         system_prompt=role["system"],
                         user_prompt=user,
                         temperature=temperature,
-                        max_tokens=role.get("max_tokens", max_tokens),
+                        max_tokens=role_max_tokens,
                         top_p=top_p,
                         timeout_s=timeout_s,
                     )
@@ -212,7 +233,7 @@ async def run_architecture(
                 step.cost_usd = None if (cost is None or step.cost_usd is None) else step.cost_usd + cost
                 if not c.text.strip():
                     step.status, step.failure_type = "failed", "incomplete_task"
-                    limit = role.get("max_tokens", max_tokens)
+                    limit = role_max_tokens
                     if (c.raw or {}).get("finish_reason") == "length":
                         step.error = (f"Hit the {limit}-token output limit before writing an answer"
                                       + (f" ({c.reasoning_tokens} tokens went to hidden reasoning)" if c.reasoning_tokens else "")
@@ -241,6 +262,10 @@ async def run_architecture(
                     continue
                 step.status, step.failure_type, step.error = "failed", e.failure_type, str(e)
                 break
+            finally:
+                # The actual cost is in the ledger by now (cost_fn records it), so the hold can go.
+                if reservation is not None:
+                    reservation.release()
         step.attempts = attempt
         step.finished_offset_ms = (time.perf_counter() - started) * 1000
         await _emit(

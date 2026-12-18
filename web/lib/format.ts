@@ -41,7 +41,10 @@ export function num(v: number | null | undefined) {
 
 export function label(s: string | null | undefined) {
   if (!s) return NA;
-  return s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  return s
+    .replace(/_/g, " ")
+    .replace(/^./, (c) => c.toUpperCase())
+    .replace(/\b(sql|json|api|llm|csv|url|roi)\b/gi, (w) => w.toUpperCase());
 }
 
 export function date(iso: string | null | undefined) {

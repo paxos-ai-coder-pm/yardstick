@@ -2,17 +2,17 @@
 
 import Link from "next/link";
 import { useAppState } from "@/components/app-state";
-import { Empty, Loading, PageHeader, Panel, Pill, SimulatedBadge, Stat } from "@/components/ui-bits";
+import { Empty, ErrorNote, Loading, PageHeader, Panel, Pill, SimulatedBadge, Stat } from "@/components/ui-bits";
 import { date, num, usd } from "@/lib/format";
 import { useApi } from "@/lib/use-api";
 
 export default function CostsPage() {
   const { source } = useAppState();
-  const { data } = useApi<any>(`/api/costs?source=${source}`);
+  const { data, error } = useApi<any>(`/api/costs?source=${source}`);
   return (
     <div>
       <PageHeader title="Cost analytics" description="Where the money goes, per model and per experiment." showSource />
-      {!data ? <Loading /> : (
+      {error && !data ? <ErrorNote error={error} /> : !data ? <Loading /> : (
         <div className="space-y-4">
           {source === "demo" && <div className="flex items-center gap-2 text-sm text-muted-foreground"><SimulatedBadge /> Demo costs use invented prices.</div>}
           <div className="grid grid-cols-2 gap-4 rounded-xl border bg-card p-4 sm:grid-cols-4">
@@ -29,9 +29,9 @@ export default function CostsPage() {
                   <thead className="text-left text-xs text-muted-foreground"><tr><th className="pb-2 font-normal">Model</th><th className="pb-2 font-normal">Spend</th><th className="pb-2 font-normal">Runs</th><th className="pb-2 font-normal">Cost / success</th><th className="pb-2 font-normal">Tokens</th></tr></thead>
                   <tbody className="divide-y">
                     {data.by_model.map((m: any) => (
-                      <tr key={m.model}>
-                        <td className="py-2">{m.model}{m.unpriced > 0 && <Pill tone="warning">{m.unpriced} unpriced</Pill>}</td>
-                        <td className="tabular py-2">{usd(m.cost)}</td><td className="tabular py-2">{num(m.runs)}</td>
+                      <tr key={`${m.provider}/${m.model}`}>
+                        <td className="py-2">{m.model} <span className="text-xs text-muted-foreground">{m.provider}</span>{m.unpriced > 0 && <Pill tone="warning">{m.unpriced} without a known cost</Pill>}</td>
+                        <td className="tabular py-2">{usd(m.cost)}{!m.cost_complete && <span className="text-xs text-muted-foreground"> + unknown</span>}</td><td className="tabular py-2">{num(m.runs)}</td>
                         <td className="tabular py-2">{usd(m.cost_per_success)}</td><td className="tabular py-2">{num(m.tokens)}</td>
                       </tr>
                     ))}
@@ -45,9 +45,9 @@ export default function CostsPage() {
                   <thead className="text-left text-xs text-muted-foreground"><tr><th className="pb-2 font-normal">Experiment</th><th className="pb-2 font-normal">Spend</th><th className="pb-2 font-normal">Runs</th><th className="pb-2 font-normal">Cost / success</th></tr></thead>
                   <tbody className="divide-y">
                     {data.by_experiment.map((e: any) => (
-                      <tr key={e.experiment}>
+                      <tr key={e.experiment_id}>
                         <td className="max-w-[260px] truncate py-2"><Link href={`/experiments/${e.experiment_id}`} className="hover:text-primary">{e.experiment}</Link></td>
-                        <td className="tabular py-2">{usd(e.cost)}</td><td className="tabular py-2">{num(e.runs)}</td><td className="tabular py-2">{usd(e.cost_per_success)}</td>
+                        <td className="tabular py-2">{usd(e.cost)}{!e.cost_complete && <span className="text-xs text-muted-foreground"> + unknown</span>}</td><td className="tabular py-2">{num(e.runs)}</td><td className="tabular py-2">{usd(e.cost_per_success)}</td>
                       </tr>
                     ))}
                   </tbody>

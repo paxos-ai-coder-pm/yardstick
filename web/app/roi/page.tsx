@@ -61,6 +61,15 @@ export default function RoiPage() {
     if (meta && Object.keys(values).length === 0) setValues(Object.fromEntries(meta.assumptions.map((a: Assumption) => [a.key, a.default])));
   }, [meta, values]);
 
+  function pickCandidate(id: number) {
+    setCand(id);
+    if (baseline === String(id)) {
+      // The old baseline is now the candidate: compare with the experiment's baseline, or another arm.
+      const b = exp?.arms.find((a: any) => a.is_baseline && a.id !== id) ?? exp?.arms.find((a: any) => a.id !== id);
+      setBaseline(b ? String(b.id) : "manual");
+    }
+  }
+
   function pickExperiment(e: any) {
     setExpId(e.id);
     const b = e.arms.find((a: any) => a.is_baseline) ?? e.arms[0];
@@ -69,7 +78,8 @@ export default function RoiPage() {
     setBaseline(c.id === b.id ? "manual" : String(b.id));
   }
 
-  const body = useMemo(() => expId && cand ? { experiment_id: expId, candidate_arm_id: cand, baseline_arm_id: baseline === "manual" || !baseline ? null : Number(baseline), assumptions: values } : null, [expId, cand, baseline, values]);
+  // Never send a configuration compared with itself (the select hides it, so it would look like "Manual").
+  const body = useMemo(() => expId && cand && baseline !== String(cand) ? { experiment_id: expId, candidate_arm_id: cand, baseline_arm_id: baseline === "manual" || !baseline ? null : Number(baseline), assumptions: values } : null, [expId, cand, baseline, values]);
   const debounced = useDebounced(body, 300);
   useEffect(() => {
     if (!debounced || Object.keys(debounced.assumptions).length === 0) return;
@@ -118,7 +128,7 @@ export default function RoiPage() {
               </NativeSelect>
             </Field>
             <Field label="Candidate configuration">
-              <NativeSelect value={cand ?? ""} onChange={(e) => setCand(+e.target.value)}>
+              <NativeSelect value={cand ?? ""} onChange={(e) => pickCandidate(+e.target.value)}>
                 {exp?.arms.map((a: any) => <option key={a.id} value={a.id}>{a.label}</option>)}
               </NativeSelect>
             </Field>
@@ -142,7 +152,7 @@ export default function RoiPage() {
                 <div className="space-y-5">
                   {GROUPS.map((g) => (
                     <div key={g.title}>
-                      <div className="mb-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">{g.title}</div>
+                      <div className="mb-2 text-xs font-medium text-muted-foreground">{g.title}</div>
                       <div className="space-y-3">
                         {g.keys.map((k) => {
                           const a: Assumption = meta.assumptions.find((x: Assumption) => x.key === k);
@@ -187,7 +197,7 @@ function AssumptionInput({ a, value, measured, onChange, disabled }: { a: Assump
     <div className={cn(disabled && "opacity-50")}>
       <div className="flex items-baseline justify-between gap-2">
         <label htmlFor={id} className="text-xs font-medium" title={a.description}>{a.label}</label>
-        <span className="text-[11px] text-muted-foreground">{a.unit}</span>
+        <span className="text-xs text-muted-foreground">{a.unit}</span>
       </div>
       <div className="mt-1 flex items-center gap-2">
         <input type="range" min={a.min} max={a.max} step={a.step} value={Math.min(a.max, Math.max(a.min, shown))} disabled={disabled}
@@ -196,7 +206,7 @@ function AssumptionInput({ a, value, measured, onChange, disabled }: { a: Assump
           value={value ?? ""} placeholder={measured != null ? String(+measured.toFixed(a.step < 1 ? 2 : 0)) : ""}
           onChange={(e) => onChange(e.target.value === "" ? (blankable ? null : a.default) : +e.target.value)} />
       </div>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">
+      <p className="mt-0.5 text-xs text-muted-foreground">
         {blankable && value === null ? <>Measured: {measured == null ? "—" : a.key === "success_rate" ? pct(measured) : num(Math.round(measured))}</> : a.description}
         {blankable && value !== null && <button className="ml-1 text-primary hover:underline" onClick={() => onChange(null)}>use measured</button>}
       </p>
@@ -212,7 +222,7 @@ function Kpi({ title, value, kind, reason, sub, tone }: { title: string; value: 
   return (
     <div className="rounded-xl border bg-card p-4">
       <div className="flex items-start justify-between gap-2"><span className="text-xs text-muted-foreground">{title}</span><Pill tone={KIND_TONE[kind]}>{kind}</Pill></div>
-      <div className={cn("tabular mt-1 font-heading text-xl font-semibold", tone === "success" && "text-success", tone === "danger" && "text-destructive")}>{value}</div>
+      <div className={cn("tabular mt-1 font-mono text-xl font-medium", tone === "success" && "text-success", tone === "danger" && "text-destructive")}>{value}</div>
       {(reason || sub) && <div className="mt-0.5 text-xs text-muted-foreground">{reason ?? sub}</div>}
     </div>
   );
@@ -257,7 +267,7 @@ function Results({ r }: { r: any }) {
     xAxis: { ...b.xAxis, type: "value", axisLabel: { ...b.xAxis.axisLabel, formatter: (v: number) => usd(v, 0) } },
     yAxis: { ...b.yAxis, type: "category", data: sens.map((x: any) => x.label) },
     series: [
-      { name: "Low value", type: "bar", stack: "s", barMaxWidth: 16, data: sens.map((x: any) => x.savings_delta_low), itemStyle: { color: t.series[1] } },
+      { name: "Low value", type: "bar", stack: "s", barMaxWidth: 16, data: sens.map((x: any) => x.savings_delta_low), itemStyle: { color: t.muted, opacity: 0.55 } },
       { name: "High value", type: "bar", stack: "s", barMaxWidth: 16, data: sens.map((x: any) => x.savings_delta_high), itemStyle: { color: t.series[0] } },
     ],
   } : null;
@@ -266,7 +276,7 @@ function Results({ r }: { r: any }) {
   return (
     <>
       {(r.warnings.length > 0 || r.experiment.data_source === "demo") && (
-        <div className="space-y-1 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-sm text-warning">
+        <div className="space-y-1 rounded-lg border border-warning/25 bg-warning/[0.04] px-3 py-2 text-sm text-warning">
           {r.experiment.data_source === "demo" && <SimulatedBadge className="mr-1" />}
           {r.warnings.map((w: string, i: number) => <div key={i} className="flex gap-1.5"><TriangleAlert className="mt-0.5 size-3.5 shrink-0" /> {w}</div>)}
         </div>
@@ -310,7 +320,7 @@ function Results({ r }: { r: any }) {
               })}
             </tbody>
           </table>
-          <ul className="mt-3 space-y-1 text-[11.5px] text-muted-foreground">
+          <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
             {Object.entries(r.scenario_rules).map(([w, rule]) => <li key={w}><span className="capitalize text-foreground">{w}:</span> {rule as string}</li>)}
           </ul>
         </Panel>
@@ -400,7 +410,7 @@ function CostComponents({ c }: { c: any }) {
   return (
     <div className="mt-4">
       <div className="mb-1 text-xs font-medium">Cost components of the candidate in the experiment</div>
-      <p className="mb-2 text-[11.5px] text-muted-foreground">&quot;Of which&quot; rows are already inside the API cost and are never added to it again.</p>
+      <p className="mb-2 text-xs text-muted-foreground">&quot;Of which&quot; rows are already inside the API cost and are never added to it again.</p>
       <table className="w-full text-sm">
         <tbody className="divide-y">
           {rows.map(([a, b, c2]) => <tr key={a}><td className="py-1 text-muted-foreground">{a}</td><td className="tabular py-1">{b}</td><td className="py-1 text-xs text-muted-foreground">{c2}</td></tr>)}

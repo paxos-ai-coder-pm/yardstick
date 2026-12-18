@@ -39,11 +39,11 @@ function EditorNode({ data }: NodeProps<Node<NodeData>>) {
     <div className={cn("w-[180px] rounded-lg border-[1.5px] bg-card px-3 py-2 text-left shadow-sm", data.selected ? "border-primary ring-2 ring-primary/30" : "border-border")}>
       <Handle type="target" position={Position.Left} className="!size-2.5 !border-2 !border-background !bg-muted-foreground" />
       <div className="flex items-center justify-between gap-1">
-        <span className="truncate text-[12.5px] font-medium">{r.title || r.name}</span>
-        {data.isFinal && <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">final</span>}
+        <span className="truncate text-[13px] font-medium">{r.title || r.name}</span>
+        {data.isFinal && <span className="rounded bg-primary/15 px-1 text-xs text-primary">final</span>}
       </div>
-      <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">{r.name}</div>
-      <div className="mt-1 flex flex-wrap gap-1 text-[10px] text-muted-foreground">
+      <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{r.name}</div>
+      <div className="mt-1 flex flex-wrap gap-1 text-xs text-muted-foreground">
         {r.model && <span className="rounded bg-secondary px-1">{r.model}</span>}
         {r.condition && r.condition.type !== "always" && <span className="rounded bg-warning/15 px-1 text-warning">conditional</span>}
         {r.budget_usd != null && <span className="rounded bg-secondary px-1">${r.budget_usd}</span>}
@@ -292,7 +292,7 @@ function Editor({ initial, initialName, onSaved, onCancel }: { initial: Spec; in
                 <Field label="Text"><input className={inputCls} value={r.condition.text ?? ""} onChange={(e) => update(r.name, { condition: { ...r.condition!, text: e.target.value } })} /></Field>
               </div>
             )}
-            {r.name === finalRole && <p className="text-[11px] text-muted-foreground">The final agent always runs, because every run needs a graded answer.</p>}
+            {r.name === finalRole && <p className="text-xs text-muted-foreground">The final agent always runs, because every run needs a graded answer.</p>}
           </div>
         )}
       </div>

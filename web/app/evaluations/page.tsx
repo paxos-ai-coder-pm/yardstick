@@ -28,7 +28,7 @@ export default function EvaluationsPage() {
             {data.summary.map((s: any) => (
               <div key={s.method} className="rounded-xl border bg-card p-4">
                 <div className="text-xs text-muted-foreground">{label(s.method)}</div>
-                <div className="tabular mt-1 font-heading text-xl font-semibold">{pct(s.pass_rate)}</div>
+                <div className="tabular mt-1 font-mono text-xl font-medium">{pct(s.pass_rate)}</div>
                 <div className="text-xs text-muted-foreground">pass rate over {s.runs} runs · mean score {s.mean_score.toFixed(2)}</div>
               </div>
             ))}
@@ -45,7 +45,7 @@ export default function EvaluationsPage() {
                       <td className="py-2 text-xs">{label(i.method)}{i.evaluator_model && <div className="text-muted-foreground">{i.evaluator_model}</div>}</td>
                       <td className="tabular py-2">{i.score == null ? "—" : i.score.toFixed(2)}</td>
                       <td className="py-2">{i.passed ? <Pill tone="success">pass</Pill> : <Pill tone="danger">fail</Pill>}</td>
-                      <td className="py-2"><Pill tone={CONF[i.confidence]?.t ?? "info"}>{CONF[i.confidence]?.l ?? i.confidence}</Pill></td>
+                      <td className={"py-2 text-xs " + (CONF[i.confidence]?.t === "warning" ? "text-warning" : "text-muted-foreground")}>{CONF[i.confidence]?.l ?? i.confidence}</td>
                       <td className="py-2 text-xs text-muted-foreground">{date(i.created_at)}</td>
                     </tr>
                   ))}

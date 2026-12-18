@@ -6,18 +6,18 @@ import { Search } from "lucide-react";
 import { useAppState } from "@/components/app-state";
 import { EmptyTraces } from "@/components/run-view";
 import { Button } from "@/components/ui/button";
-import { costLabel, inputCls, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, SourceBadge, StatusPill } from "@/components/ui-bits";
+import { costLabel, ErrorNote, inputCls, Loading, NativeSelect, PageHeader, Panel, Pill, SimulatedBadge, SourceBadge, StatusPill } from "@/components/ui-bits";
 import { ARCH_NAMES, date, num, secs, usd } from "@/lib/format";
-import { useApi } from "@/lib/use-api";
+import { useApi, useSourceState } from "@/lib/use-api";
 
 const EMPTY = { status: "", failure_type: "", architecture: "", model: "", experiment_id: "" };
 
 export default function TracesPage() {
   const { source } = useAppState();
-  const [f, setF] = useState(EMPTY);
+  const [f, setF] = useSourceState(source, EMPTY);
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useSourceState(source, 1);
   const opts = useApi<any>(`/api/dashboard/filters?source=${source}`).data;
   const tax = useApi<any[]>("/api/failures/taxonomy").data;
   useEffect(() => {
@@ -29,7 +29,7 @@ export default function TracesPage() {
     ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)),
     ...(query ? { q: query } : {}),
   });
-  const { data } = useApi<any>(`/api/traces?${params}`);
+  const { data, error } = useApi<any>(`/api/traces?${params}`);
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLSelectElement>) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
 
@@ -68,7 +68,7 @@ export default function TracesPage() {
             {opts?.experiments.map((e: any) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </NativeSelect>
         </div>
-        {!data ? <Loading /> : data.items.length === 0 ? <EmptyTraces /> : (
+        {error && !data ? <ErrorNote error={error} /> : !data ? <Loading /> : data.items.length === 0 ? <EmptyTraces /> : (
           <>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[900px] text-sm">
@@ -85,7 +85,7 @@ export default function TracesPage() {
                       <td className="py-2"><Link href={`/traces/${r.id}`} className="font-mono text-xs text-primary hover:underline">#{r.id}</Link></td>
                       <td className="py-2">
                         <Link href={`/traces/${r.id}`} className="hover:text-primary"><span className="font-mono text-xs text-muted-foreground">{r.task_key}</span> {r.task_name}</Link>
-                        <div className="text-[11px] text-muted-foreground">{r.experiment}</div>
+                        <div className="text-xs text-muted-foreground">{r.experiment}</div>
                       </td>
                       <td className="py-2 text-xs">{ARCH_NAMES[r.architecture] ?? r.architecture}<div className="text-muted-foreground">{r.model}</div></td>
                       <td className="py-2"><StatusPill status={r.status} />{r.failure_label && <div className="mt-0.5"><Pill tone="danger">{r.failure_label}</Pill></div>}</td>

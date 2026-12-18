@@ -11,6 +11,11 @@ export interface ChartTheme {
   muted: string;
   border: string;
   card: string;
+  /** A raised neutral surface: the low end of sequential scales. */
+  raised: string;
+  /** The lead colour: one thing per chart. */
+  accent: string;
+  sans: string;
   series: string[];
   success: string;
   warning: string;
@@ -25,7 +30,10 @@ function readTheme(): ChartTheme {
     muted: v("--muted-foreground"),
     border: v("--border"),
     card: v("--popover"),
-    series: [v("--chart-1"), v("--chart-2"), v("--chart-3"), v("--chart-4"), v("--chart-5"), "#a3e635", "#fb7185", "#c084fc"],
+    raised: v("--elevated"),
+    accent: v("--chart-1"),
+    sans: getComputedStyle(document.body).fontFamily,
+    series: [v("--chart-1"), v("--chart-2"), v("--chart-3"), v("--chart-4"), v("--chart-5"), "#a99a7a", "#7aa8a3", "#b58fa0", "#9aa06a"],
     success: v("--success"),
     warning: v("--warning"),
     danger: v("--destructive"),
@@ -53,22 +61,29 @@ export function base(t: ChartTheme) {
   };
   return {
     color: t.series,
-    textStyle: { fontFamily: "var(--font-inter), Inter, sans-serif", color: t.fg },
+    textStyle: { fontFamily: t.sans, color: t.fg },
     grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
     tooltip: {
       backgroundColor: t.card,
       borderColor: t.border,
       textStyle: { color: t.fg, fontSize: 12 },
-      extraCssText: "border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);",
+      extraCssText: "border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);",
     },
-    legendStyle: { show: true, textStyle: { color: t.muted, fontSize: 11 }, icon: "circle", itemWidth: 8, itemHeight: 8 },
+    legendStyle: { show: true, textStyle: { color: t.muted, fontSize: 12 }, icon: "circle", itemWidth: 8, itemHeight: 8, itemGap: 16 },
     xAxis: axis,
     yAxis: axis,
     animationDuration: 400,
+    animationEasing: "cubicOut",
   };
 }
 
-export function Chart({ option, height = 260, ariaLabel }: { option: object | null; height?: number; ariaLabel: string }) {
+export function Chart({ option, height = 260, ariaLabel, fill }: { option: object | null; height?: number; ariaLabel: string; fill?: boolean }) {
+  if (fill)
+    return (
+      <div style={{ "--h": `${height}px` } as React.CSSProperties} className="h-(--h) fit:h-full fit:min-h-40" role="img" aria-label={ariaLabel}>
+        {option && <ReactECharts option={option} style={{ height: "100%", width: "100%" }} notMerge lazyUpdate />}
+      </div>
+    );
   return (
     <div style={{ height }} role="img" aria-label={ariaLabel}>
       {option && <ReactECharts option={option} style={{ height: "100%", width: "100%" }} notMerge lazyUpdate />}

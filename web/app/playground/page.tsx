@@ -134,7 +134,7 @@ export default function PlaygroundPage() {
                   </NativeSelect>
                 </Field>
               </div>
-              <p className="text-[11px] text-muted-foreground">Tool permissions: none. Playground prompts run without tools; agent tool use is configured per architecture.</p>
+              <p className="text-xs text-muted-foreground">Tool permissions: none. Playground prompts run without tools; agent tool use is configured per architecture.</p>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => run()} disabled={running || !targets.length || !cfg.user_prompt.trim()}>{running ? <Loader2 className="animate-spin" /> : <Play />} Run</Button>
                 <input className={cn(inputCls, "w-48")} placeholder="Name to save as" value={saveName} onChange={(e) => setSaveName(e.target.value)} />

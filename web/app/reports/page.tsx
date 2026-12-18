@@ -88,8 +88,8 @@ export default function ReportsPage() {
                 <Field label="Business problem" hint="Why this experiment matters. Blank uses the experiment's description.">
                   <textarea className={cn(inputCls, "h-24 py-1.5")} value={problem} onChange={(e) => setProblem(e.target.value)} maxLength={4000} />
                 </Field>
-                <Field label="Configuration to analyze financially" hint="Default: the cheapest per success whose success rate isn't significantly worse.">
-                  <NativeSelect value={cand} onChange={(e) => setCand(e.target.value)}>
+                <Field label="Configuration to analyze financially" hint={scenario ? "Set by the scenario: the report compares the same two configurations it did." : "Default: the cheapest per success whose success rate isn't significantly worse."}>
+                  <NativeSelect value={cand} onChange={(e) => setCand(e.target.value)} disabled={!!scenario}>
                     <option value="">Pick automatically</option>
                     {exp?.arms.map((a: any) => <option key={a.id} value={a.id}>{a.label}</option>)}
                   </NativeSelect>
@@ -137,7 +137,7 @@ export default function ReportsPage() {
             <Panel>
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-4">
                 <div>
-                  <h2 className="font-heading text-xl font-semibold">{open.content.title}</h2>
+                  <h2 className="text-xl font-medium">{open.content.title}</h2>
                   <p className="text-xs text-muted-foreground">Generated {new Date(open.content.generated_at).toLocaleString()} · report {open.id}</p>
                   {open.content.simulated && <SimulatedBadge className="mt-1" />}
                 </div>

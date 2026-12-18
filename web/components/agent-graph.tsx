@@ -44,12 +44,12 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>) {
     >
       <Handle type="target" position={Position.Left} className="!size-1.5 !border-0 !bg-muted-foreground/50" />
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[12.5px] font-medium">{data.title}</span>
+        <span className="truncate text-[13px] font-medium">{data.title}</span>
         {s && <span className={cn("size-2 shrink-0 rounded-full", s.dot)} aria-hidden />}
       </div>
-      {s && <div className="mt-0.5 text-[11px] text-muted-foreground">{s.label}</div>}
+      {s && <div className="mt-0.5 text-xs text-muted-foreground">{s.label}</div>}
       {data.showStats && data.state?.latency_ms != null && (
-        <div className="tabular mt-1 flex gap-2 text-[10.5px] text-muted-foreground">
+        <div className="tabular mt-1 flex gap-2 text-xs text-muted-foreground">
           <span>{secs(data.state.latency_ms)}</span>
           <span>{num((data.state.input_tokens ?? 0) + (data.state.output_tokens ?? 0))} tok</span>
           {data.state.cost_usd ? <span>{usd(data.state.cost_usd)}</span> : null}

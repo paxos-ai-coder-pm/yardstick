@@ -137,10 +137,10 @@ function PricingPanel() {
   const prices = useApi<any[]>("/api/pricing");
   const models = useApi<any[]>("/api/models").data;
   const paid = (models ?? []).filter((m) => !m.is_local && m.kind === "llm");
-  const [form, setForm] = useState({ provider_key: "deepseek", model_id: "", input_per_mtok: "", output_per_mtok: "", verified: false, source_note: "" });
+  const [form, setForm] = useState({ provider_key: "deepseek", model_id: "", input_per_mtok: "", output_per_mtok: "", cached_input_per_mtok: "", verified: false, source_note: "" });
   async function save() {
     try {
-      await post("/api/pricing", { ...form, input_per_mtok: +form.input_per_mtok, output_per_mtok: +form.output_per_mtok, source_note: form.source_note || "Entered by user" });
+      await post("/api/pricing", { ...form, input_per_mtok: +form.input_per_mtok, output_per_mtok: +form.output_per_mtok, cached_input_per_mtok: form.cached_input_per_mtok === "" ? null : +form.cached_input_per_mtok, source_note: form.source_note || "Entered by user" });
       toast.success("Price saved");
       prices.refresh();
     } catch (e) {
@@ -161,6 +161,7 @@ function PricingPanel() {
         </Field>
         <Field label="Input $ / M tokens"><input type="number" min={0} step="0.01" className={inputCls} value={form.input_per_mtok} onChange={(e) => setForm({ ...form, input_per_mtok: e.target.value })} /></Field>
         <Field label="Output $ / M tokens"><input type="number" min={0} step="0.01" className={inputCls} value={form.output_per_mtok} onChange={(e) => setForm({ ...form, output_per_mtok: e.target.value })} /></Field>
+        <Field label="Cached input $ / M tokens" hint="Optional. Leave blank if the provider has no cached-input discount."><input type="number" min={0} step="0.001" className={inputCls} value={form.cached_input_per_mtok} onChange={(e) => setForm({ ...form, cached_input_per_mtok: e.target.value })} /></Field>
         <Field label="Source"><input className={inputCls} value={form.source_note} onChange={(e) => setForm({ ...form, source_note: e.target.value })} placeholder="e.g. provider pricing page, 2026-12-12" /></Field>
         <label className="flex items-center gap-2 self-end pb-1.5 text-sm"><input type="checkbox" className="accent-[var(--primary)]" checked={form.verified} onChange={(e) => setForm({ ...form, verified: e.target.checked })} /> I checked this on the provider&apos;s pricing page</label>
       </div>
@@ -172,7 +173,7 @@ function PricingPanel() {
             <tbody className="divide-y">
               {prices.data.map((p) => (
                 <tr key={p.id}>
-                  <td className="py-1.5">{p.model_id}<div className="text-[11px] text-muted-foreground">{p.source_note}</div></td>
+                  <td className="py-1.5">{p.model_id}<div className="text-xs text-muted-foreground">{p.source_note}</div></td>
                   <td className="tabular py-1.5">${p.input_per_mtok} / ${p.output_per_mtok}</td>
                   <td className="py-1.5 text-xs">{date(p.effective_date)}</td>
                   <td className="py-1.5">{p.verified ? <Pill tone="success">verified</Pill> : <Pill tone="warning">unverified</Pill>}</td>

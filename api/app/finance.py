@@ -114,6 +114,8 @@ class ArmMeasure:
     out_price: float | None
     price_verified: bool
     breakdown: dict
+    # Average cost of one judge call. Production evaluation cost is this times the share of tasks graded.
+    judge_cost_per_call: float = 0.0
 
 
 def _measure(db: Session, exp: Experiment, arm: ExperimentArm) -> ArmMeasure:
@@ -129,9 +131,11 @@ def _measure(db: Session, exp: Experiment, arm: ExperimentArm) -> ArmMeasure:
     run_ids = [r["id"] for r in runs]
 
     judge = 0.0
+    judge_calls = 0
     if run_ids:
-        judge = float(db.execute(select(func.coalesce(func.sum(BudgetLedger.amount_usd), 0.0)).where(
-            BudgetLedger.source == "judge", BudgetLedger.run_id.in_(run_ids))).scalar_one())
+        judge, judge_calls = db.execute(select(func.coalesce(func.sum(BudgetLedger.amount_usd), 0.0), func.count()).where(
+            BudgetLedger.source == "judge", BudgetLedger.run_id.in_(run_ids))).one()
+        judge, judge_calls = float(judge), int(judge_calls)
 
     # "Of which" components, from per-agent traces. Subsets of the API cost, never added to it.
     traces = list(db.execute(select(ExecutionTrace).where(ExecutionTrace.run_id.in_(run_ids))).scalars()) if run_ids else []
@@ -178,6 +182,9 @@ def _measure(db: Session, exp: Experiment, arm: ExperimentArm) -> ArmMeasure:
         cached / n if n else 0.0, reasoning / n if n else 0.0, float(np.median(lat)) if lat else None,
         judge / n if n else 0.0, in_price, price.output_per_mtok if price else None,
         bool(price and price.verified), comp,
+        # Per call, not per attempt: regrades add calls as well as cost, and attempts that weren't judged
+        # don't dilute it. eval_share is then applied once.
+        judge / judge_calls if judge_calls else 0.0,
     )
 
 
@@ -214,7 +221,7 @@ def _unit_cost(m: ArmMeasure, a: dict, override: bool) -> tuple[float | None, di
     hourly = a["human_hourly_cost"] / 60
     parts = {
         "api": api,
-        "evaluation": m.judge_cost_per_attempt * a["eval_share"],
+        "evaluation": m.judge_cost_per_call * a["eval_share"],
         "human_review": a["review_share"] * a["review_minutes_per_task"] * hourly,
         "failure_handling": None if sr is None else (1 - sr) * a["rework_minutes_per_failure"] * hourly,
         "electricity": 0.0,
@@ -461,6 +468,8 @@ def model(db: Session, exp: Experiment, candidate_arm_id: int, baseline_arm_id: 
     base = ms.get(baseline_arm_id) if baseline_arm_id is not None else None
     if baseline_arm_id is not None and base is None:
         raise ValueError("Baseline configuration is not part of this experiment")
+    if baseline_arm_id is not None and baseline_arm_id == candidate_arm_id:
+        raise ValueError("The candidate and the baseline are the same configuration")
 
     result = compute(base, cand, a)
     scenarios = {w: compute(base, cand, _scenario_inputs(base, cand, a, w)) for w in ("conservative", "base", "optimistic")}
@@ -492,7 +501,8 @@ def model(db: Session, exp: Experiment, candidate_arm_id: int, baseline_arm_id: 
                 "successes": m.successes, "success_rate": m.success_rate, "success_rate_ci": m.success_rate_ci,
                 "cost_per_attempt": m.cost_per_attempt, "input_tokens": m.input_tokens, "output_tokens": m.output_tokens,
                 "cached_tokens": m.cached_tokens, "reasoning_tokens": m.reasoning_tokens, "latency_s": m.latency_s,
-                "judge_cost_per_attempt": m.judge_cost_per_attempt, "price_in": m.in_price, "price_out": m.out_price,
+                "judge_cost_per_attempt": m.judge_cost_per_attempt, "judge_cost_per_call": m.judge_cost_per_call,
+                "price_in": m.in_price, "price_out": m.out_price,
                 "price_verified": m.price_verified, "components": m.breakdown}
 
     return {

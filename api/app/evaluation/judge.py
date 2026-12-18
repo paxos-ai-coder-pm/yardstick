@@ -13,6 +13,7 @@ Rules from the spec:
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from ..providers import CompletionRequest, ProviderError
@@ -44,8 +45,10 @@ JUDGE_SYSTEM = (
 JUDGE_MAX_TOKENS = 4000
 
 
-def confidence_label(judge_provider: str, judge_model: str, tested_model: str) -> str:
-    if judge_model == tested_model:
+def confidence_label(judge_provider: str, judge_model: str, tested_model: str | set[str] | frozenset[str]) -> str:
+    """tested_model is the model under test, or the set of every model that wrote part of the answer."""
+    tested = {tested_model} if isinstance(tested_model, str) else set(tested_model)
+    if judge_model in tested:
         return "self_judged"
     if judge_provider not in ("lmstudio", "custom", "mock"):
         # A different hosted model. If it's from the same provider as the model under test,
@@ -58,7 +61,21 @@ def _parse(text: str) -> dict:
     m = re.search(r"\{.*\}", text or "", re.DOTALL)
     if not m:
         raise ValueError("judge returned no JSON")
-    return json.loads(m.group(0))
+    data = json.loads(m.group(0))
+    if not isinstance(data, dict) or not isinstance(data.get("scores"), dict):
+        raise ValueError("judge reply has no scores object")
+    return data
+
+
+def _score(v, dim: str) -> float:
+    """A dimension score: a finite number from 1 to 5 (a quoted number like "4" is accepted).
+    Booleans and anything out of range are not scores."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise ValueError(f"{dim} score must be a number from 1 to 5, got {v!r}")
+    f = float(v)  # ValueError for non-numeric text
+    if not math.isfinite(f) or not 1 <= f <= 5:
+        raise ValueError(f"{dim} score must be a number from 1 to 5, got {v!r}")
+    return f
 
 
 async def judge(
@@ -95,8 +112,10 @@ async def judge(
                             "tool_execution_failure"), c.input_tokens, c.output_tokens)
     try:
         data = _parse(c.text)
-        scores = {d: float(data["scores"][d]) for d in DIMENSIONS}
-    except (ValueError, KeyError, TypeError) as e:
+        scores = {d: _score(data["scores"][d], d) for d in DIMENSIONS}
+        if not isinstance(data.get("passes_acceptance"), bool):
+            raise ValueError(f"passes_acceptance must be true or false, got {data.get('passes_acceptance')!r}")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
         return (
             GradeResult("judge", 0.0, False, {"error": f"Unreadable judge reply: {e}", "raw": c.text[:500],
                                               "confidence": label}, "tool_execution_failure"),
@@ -104,7 +123,7 @@ async def judge(
             c.output_tokens,
         )
     score = (sum(scores.values()) / len(scores) - 1) / 4  # map 1..5 to 0..1
-    passed = bool(data.get("passes_acceptance")) and score >= 0.6
+    passed = data["passes_acceptance"] is True and score >= 0.6
     max_words = cfg.get("max_words")
     over = max_words is not None and word_count(output) > max_words
     if over:

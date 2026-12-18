@@ -38,6 +38,21 @@ def route_models(spec: dict) -> set[str]:
     return {x["model_id"] for x in list((r.get("routes") or {}).values()) + [r["default"]]}
 
 
+def participating_models(spec: dict | None, model_id: str | None) -> set[str]:
+    """Every model that can write any part of an answer: the configuration's model, each role's own
+    model override, and every route's models. Used to keep a judge from grading its own work."""
+    spec = spec or {}
+    out = {model_id} if model_id else set()
+    for role in spec.get("roles", []):
+        if role.get("model"):
+            out.add(role["model"])
+    if is_routed(spec):
+        r = spec["router"]
+        for route in list((r.get("routes") or {}).values()) + [r["default"]]:
+            out |= participating_models(route.get("spec"), route.get("model_id"))
+    return out
+
+
 def build_routed_spec(by: str, routes: dict[str, dict], default: dict) -> dict:
     return {"router": {"by": by, "routes": routes, "default": default},
             "roles": default["spec"]["roles"], "stages": default["spec"]["stages"],

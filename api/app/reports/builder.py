@@ -14,11 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import finance
-from ..analytics import comparison
+from ..analytics import comparison, load_runs
 from ..experiments.pricing import experiment_spend, get_budget
 from ..failures import TAXONOMY, label
 from ..models import Experiment, ExperimentRun, FailureAnalysis
-from ..stats import ALPHA, MIN_PAIRED_TASKS
+from ..stats import ALPHA, MIN_PAIRED_TASKS, paired_tests
 
 ARCH = {"single": "Single agent", "two": "Two agents", "four": "Four agents", "eight": "Eight agents",
         "custom": "Custom workflow"}
@@ -92,21 +92,55 @@ def pick_candidate(cmp: dict) -> dict | None:
 def build(db: Session, exp: Experiment, inputs: dict) -> dict:
     cmp = comparison(db, exp)
     arms = cmp["arms"]
+    by_id = {a["arm_id"]: a for a in arms}
     base = next((a for a in arms if a["is_baseline"]), arms[0] if arms else None)
     cand_id = inputs.get("candidate_arm_id")
-    cand = next((a for a in arms if a["arm_id"] == cand_id), None) or pick_candidate(cmp) or base
+    if cand_id is not None and cand_id not in by_id:
+        raise ValueError("The candidate configuration is not part of this experiment")
     baseline_mode = inputs.get("baseline", "arm")
+    base_id = inputs.get("baseline_arm_id")
+    if base_id is not None and baseline_mode != "manual":
+        # A saved scenario's exact baseline arm, not the experiment's default baseline.
+        if base_id not in by_id:
+            raise ValueError("The baseline configuration is not part of this experiment")
+        if base_id == cand_id:
+            raise ValueError("The candidate and the baseline are the same configuration")
+        if base_id != (base or {}).get("arm_id"):
+            base = by_id[base_id]
+            runs_by_arm: dict[int, list] = {}
+            for r in load_runs(db, exp.data_source, {"experiment_id": exp.id}):
+                runs_by_arm.setdefault(r["arm_id"], []).append(r)
+            # Tests against the chosen baseline, since the stored ones compare with the experiment's own.
+            arms = [{**a, "is_baseline": a["arm_id"] == base_id,
+                     "tests": None if a["arm_id"] == base_id else paired_tests(runs_by_arm.get(base_id, []),
+                                                                               runs_by_arm.get(a["arm_id"], []))}
+                    for a in arms]
+            by_id = {a["arm_id"]: a for a in arms}
+            base = by_id[base_id]
+            cmp = {**cmp, "arms": arms}
+    cand = (by_id.get(cand_id) if cand_id is not None else None) or pick_candidate(cmp) or base
     fin = None
     if cand is not None and cand["attempted"]:
         fin = finance.model(db, exp, cand["arm_id"], None if baseline_mode == "manual" or cand is base
                             else base["arm_id"], inputs.get("assumptions") or {}, monte_carlo_draws=2000)
+    # Cheapest per successful task across every arm with a known cost, kept apart from the recommendation.
+    priced = [a for a in arms if a["attempted"] and a["cost_per_success"] is not None and a.get("cost_complete", True)]
+    cheapest = min(priced, key=lambda a: a["cost_per_success"]) if priced else None
     runs = list(db.execute(select(ExperimentRun).where(ExperimentRun.experiment_id == exp.id)).scalars())
     attempted = [r for r in runs if r.status in ("succeeded", "failed")]
     failed = [r for r in runs if r.status in ("failed", "budget_exhausted")]
     analyses = {a.run_id: a for a in db.execute(select(FailureAnalysis).where(
         FailureAnalysis.run_id.in_([r.id for r in failed]))).scalars()} if failed else {}
     # Live: the budget ledger (every paid call, including the judge). Demo: the simulated run costs.
-    spend = experiment_spend(db, exp.id) if exp.data_source == "live" else sum(r.cost_usd or 0 for r in runs)
+    # Imported: work done on a subscription has no metered cost, which is unknown, not zero.
+    imported = exp.data_source == "imported"
+    if exp.data_source == "live":
+        spend = experiment_spend(db, exp.id)
+    elif imported:
+        known = [r.cost_usd for r in runs if r.cost_usd is not None]
+        spend = sum(known) if known and len(known) == len(runs) else None
+    else:
+        spend = sum(r.cost_usd or 0 for r in runs)
     tasks = len({r.task_id for r in runs})
     demo = exp.data_source == "demo"
     s: dict[str, dict] = {}
@@ -118,8 +152,11 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
     paras.append(f"This report covers the experiment \"{exp.name}\": {len(arms)} configuration"
                  f"{'s' if len(arms) != 1 else ''} on {tasks} benchmark task{'s' if tasks != 1 else ''}, "
                  f"{exp.config.get('repetitions', 1)} repetition{'s' if exp.config.get('repetitions', 1) != 1 else ''} "
-                 f"each, {len(attempted)} graded runs in total. {'Simulated' if demo else 'Measured'} spend was {usd(spend, 4)}"
-                 + (", including the judge." if not demo else "."))
+                 f"each, {len(attempted)} graded runs in total. "
+                 + ("These runs were imported from another tool and ran on a subscription, so they have no metered "
+                    "cost." if imported and spend is None else
+                    f"{'Simulated' if demo else 'Recorded' if imported else 'Measured'} spend was {usd(spend, 4)}"
+                    + (", including the judge." if exp.data_source == "live" else ".")))
     if base and base["attempted"]:
         paras.append(f"The baseline, {_arm_name(base)}, succeeded on {pct(base['success_rate'])} of runs "
                      f"(95% CI {ci(base['success_rate_ci'])}) at {usd(base['cost_per_success'], 4)} per successful task.")
@@ -132,9 +169,8 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
                                           f"test, p = {pval(t['success']['p_value'])})",
                        "insufficient sample": f"too few shared tasks to test (fewer than {MIN_PAIRED_TASKS}), so "
                                               "the difference is indicative only"}.get(sv, "no test result")
-        cheaper = (cand["cost_per_success"] is not None and base["cost_per_success"] is not None
-                   and cand["cost_per_success"] < base["cost_per_success"])
-        intro = ("The cheapest alternative per successful task" if cheaper and len(arms) > 2 else
+        cheaper = cheapest is not None and cand["arm_id"] == cheapest["arm_id"]
+        intro = ("The cheapest configuration per successful task" if cheaper and len(arms) > 2 else
                  "The alternative" if len(arms) == 2 else "The alternative analyzed in this report")
         paras.append(f"{intro}, {_arm_name(cand)}, succeeded on {pct(cand['success_rate'])} "
                      f"(95% CI {ci(cand['success_rate_ci'])}) at {usd(cand['cost_per_success'], 4)} per successful "
@@ -159,7 +195,9 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
         paras.append(f"{len(failed)} of {len(runs)} runs failed; the most common cause was "
                      f"{label(top[0][0]).lower()} ({top[0][1]} run{'s' if top[0][1] != 1 else ''}).")
     kf = [["Configurations", len(arms)], ["Tasks", tasks], ["Graded runs", len(attempted)],
-          ["Simulated spend" if demo else "Measured spend (including judge)", usd(spend, 4)]]
+          ["Simulated spend" if demo else "Spend (subscription, not metered)" if imported and spend is None
+           else "Recorded spend" if imported else "Measured spend (including judge)",
+           "unknown" if spend is None else usd(spend, 4)]]
     if base:
         kf.append(["Baseline success rate", f"{pct(base['success_rate'])} (95% CI {ci(base['success_rate_ci'])})"])
     if cand and cand is not base:
@@ -351,7 +389,7 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
                 recs.append(f"Consider {_arm_name(cand)}: {pct(cut, 0)} lower cost per successful task than the "
                             f"baseline, with no significant loss in success rate (McNemar's p = {pval(t['success']['p_value'])}). "
                             "Validate it on the holdout split first.")
-        elif cand["cost_per_success"] is not None and base["cost_per_success"] is not None:
+        elif cheapest is not None and cheapest["arm_id"] == base["arm_id"]:
             recs.append(f"The baseline, {_arm_name(base)}, is the cheapest configuration per successful task.")
     for k, v in by_type.most_common(2):
         if k in TAXONOMY:
@@ -449,6 +487,7 @@ def build(db: Session, exp: Experiment, inputs: dict) -> dict:
         "candidate_arm_id": cand["arm_id"] if cand else None,
         "baseline_arm_id": base["arm_id"] if base else None,
         "simulated": demo,
+        "data_source": exp.data_source,
         "sections": [{"key": k, "title": t, **s.get(k, {})} for k, t in SECTIONS],
         "chart": {"arms": [{"label": _arm_name(a), "success_rate": a["success_rate"], "ci": a["success_rate_ci"],
                             "cost_per_success": a["cost_per_success"], "quality": a["quality"]} for a in arms],

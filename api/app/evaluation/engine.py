@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..agents.runner import task_text
 from ..models import BenchmarkTask
 from . import judge as judge_mod
 from .graders import DETERMINISTIC, GradeResult
@@ -32,7 +33,7 @@ class Grading:
 async def grade(
     task: BenchmarkTask,
     output: str,
-    tested_model: str,
+    tested_model: str | set[str],  # the model under test, or every model that wrote part of the answer
     judge_cfg: dict | None,  # {provider, provider_key, model_id}
     use_embeddings: bool = True,
 ) -> Grading:
@@ -47,7 +48,8 @@ async def grade(
             return Grading(primary, confidence="judge_low_confidence")
         primary, tin, tout = await judge_mod.judge(
             judge_cfg["provider"], judge_cfg["provider_key"], judge_cfg["model_id"], tested_model,
-            task.description, task.reference_answer, task.acceptance_criteria, output, task.eval_config,
+            task_text(task.description, task.input_data), task.reference_answer, task.acceptance_criteria, output,
+            task.eval_config,
         )
         g = Grading(primary, confidence=primary.details.get("confidence", "judge_low_confidence"),
                     judge_model=judge_cfg["model_id"], judge_tokens=(tin, tout),

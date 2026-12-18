@@ -49,14 +49,16 @@ export default function IntegrationsPage() {
                     <input className={inputCls + " font-mono text-xs"} value={paths[s.key] ?? s.path} onChange={(e) => setPaths({ ...paths, [s.key]: e.target.value })} aria-label={`${s.name} folder`} />
                   </div>
                 </Field>
-                <div className="flex items-center gap-2 text-xs">
-                  {s.found ? <><CircleCheck className="size-3.5 text-success" /> Data found</> : <><TriangleAlert className="size-3.5 text-warning" /> No data found at this path</>}
+                <div className="flex items-start gap-2 text-xs">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                    {s.found ? <><CircleCheck className="size-3.5 text-success" /> Data found</> : <><TriangleAlert className="size-3.5 text-warning" /> No data found at this path</>}
+                  </span>
                   <span className="text-muted-foreground">· reads {s.reads.join(", ")}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-3 rounded-lg border p-3 text-sm">
                   <div><div className="text-xs text-muted-foreground">Imported runs</div><div className="tabular font-medium">{num(s.runs)}</div></div>
                   <div><div className="text-xs text-muted-foreground">Succeeded</div><div className="tabular font-medium">{num(s.succeeded)}</div></div>
-                  <div><div className="text-xs text-muted-foreground">Cost</div><div className="font-medium">Subscription</div><div className="text-[11px] text-muted-foreground">not metered</div></div>
+                  <div><div className="text-xs text-muted-foreground">Cost</div><div className="font-medium">Subscription</div><div className="text-xs text-muted-foreground">not metered</div></div>
                 </div>
                 {s.last_import && (
                   <p className="text-xs text-muted-foreground">Last import {date(s.last_import.at)} {new Date(s.last_import.at).toLocaleTimeString()}: {s.last_import.runs} runs{s.last_import.skipped_lines ? `, ${s.last_import.skipped_lines} unreadable lines skipped` : ""}.{s.last_import.warnings?.length ? ` ${s.last_import.warnings.join(" ")}` : ""}</p>

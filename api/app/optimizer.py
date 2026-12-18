@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from .agents.routing import build_routed_spec, is_routed
 from .analytics import load_runs, pareto, run_metrics
 from .experiments.pricing import LOCAL_PROVIDERS
-from .models import AgentConfiguration, ExecutionTrace, ExperimentArm, OptimizationRecommendation
+from .models import AgentConfiguration, ExecutionTrace, Experiment, ExperimentArm, OptimizationRecommendation
 from .stats import MIN_PAIRED_TASKS, paired_improvement, paired_tests
 
 OBJECTIVES = {
@@ -55,7 +55,9 @@ def _label(cfg: AgentConfiguration, provider: str, model: str) -> str:
 
 def gather(db: Session, source: str, experiment_ids: list[int] | None) -> dict[tuple, dict]:
     """Every configuration with graded runs, with its runs and pooled metrics."""
-    runs = load_runs(db, source)
+    # Holdout tasks are kept for validation. Results on them (earlier validations) must not feed the
+    # choice of what to validate next, or the holdout stops being unseen.
+    runs = [r for r in load_runs(db, source) if r.get("split") != "holdout"]
     if experiment_ids:
         runs = [r for r in runs if r["experiment_id"] in set(experiment_ids)]
     arm_cfg = dict(db.execute(select(ExperimentArm.id, ExperimentArm.agent_configuration_id)).all())
@@ -205,11 +207,17 @@ def _public(c: dict) -> dict:
 # ---------------------------------------------------------------- recommendation strategies
 
 def _compare(cur: dict, cand: dict) -> dict:
-    """Measured differences on shared tasks."""
-    cost = paired_improvement(cur["runs"], cand["runs"], "cost_per_success")
-    lat = paired_improvement(cur["runs"], cand["runs"], "latency_p50")
-    tests = paired_tests(cur["runs"], cand["runs"])
-    return {"cost": cost, "latency": lat, "tests": tests, "shared_tasks": cost["tasks"]}
+    """Measured differences on shared tasks. When the two configurations ran in the same
+    experiments, only those controlled comparisons are used (same tasks, settings and time);
+    otherwise their pooled runs are paired by task."""
+    shared_exps = set(cur["experiments"]) & set(cand["experiments"])
+    a = [r for r in cur["runs"] if r["experiment_id"] in shared_exps] if shared_exps else cur["runs"]
+    b = [r for r in cand["runs"] if r["experiment_id"] in shared_exps] if shared_exps else cand["runs"]
+    cost = paired_improvement(a, b, "cost_per_success")
+    lat = paired_improvement(a, b, "latency_p50")
+    tests = paired_tests(a, b)
+    return {"cost": cost, "latency": lat, "tests": tests, "shared_tasks": cost["tasks"],
+            "controlled": bool(shared_exps), "shared_experiments": sorted(shared_exps)}
 
 
 def _fmt_ci(ci, unit="%"):
@@ -267,8 +275,12 @@ def _switch_rec(strategy: str, title: str, cur: dict, cand: dict, why: str) -> d
     )
 
 
-def _routing(db: Session, cands: list[dict], cur: dict, constraints: dict, best_single: dict | None) -> tuple[dict | None, str]:
-    """Route each task difficulty to the cheapest configuration that meets the success floor there."""
+def _routing(db: Session, cands: list[dict], cur: dict, constraints: dict, best_single: dict | None,
+             volume: float = 10_000) -> tuple[dict | None, str]:
+    """Route each task difficulty to the cheapest configuration that meets the success floor there.
+    `cands` must already meet every constraint; the blended route mix is checked again as a whole."""
+    if not cands:
+        return None, "No configuration meets every constraint, so there is nothing safe to route to."
     floor = constraints.get("min_success_rate") or 0.0
     groups: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for c in cands:
@@ -308,6 +320,27 @@ def _routing(db: Session, cands: list[dict], cur: dict, constraints: dict, best_
                      "provider_key": c["provider_key"], "model_id": c["model_id"], "spec": c["spec"],
                      "evidence": {"tasks": p["tasks"], "success_rate": p["metrics"]["success_rate"],
                                   "cost_per_success": p["metrics"]["cost_per_success"]}}
+    # Recheck every constraint against the route mix: the runs each route would take, together.
+    mixed = [r for d, p in plan.items() for r in by_key[p["key"]]["runs"] if r["difficulty"] == d]
+    lat = [r["latency_ms"] for r in mixed if r["latency_ms"] is not None]
+    mix = {"metrics": run_metrics(mixed, full_ci=True), "max_latency_ms": max(lat) if lat else None,
+           "provider_key": None, "local": None}
+    per_provider = {k: v for k, v in constraints.items() if k not in ("local_only", "preferred_providers")}
+    checks = check(mix, per_provider, volume)
+    providers = {by_key[p["key"]]["provider_key"] for p in plan.values()}
+    if constraints.get("preferred_providers"):
+        ok = providers <= set(constraints["preferred_providers"])
+        checks.append({"constraint": "preferred_providers", "label": CONSTRAINT_LABELS["preferred_providers"],
+                       "limit": constraints["preferred_providers"], "value": sorted(providers), "ci": None,
+                       "status": "meets" if ok else "fails", "detail": "routes use " + ", ".join(sorted(providers))})
+    if constraints.get("local_only"):
+        ok = providers <= set(LOCAL_PROVIDERS)
+        checks.append({"constraint": "local_only", "label": CONSTRAINT_LABELS["local_only"], "limit": True,
+                       "value": ok, "ci": None, "status": "meets" if ok else "fails",
+                       "detail": "every route runs locally" if ok else "a route uses a hosted API"})
+    failing = [x["label"] for x in checks if x["status"] not in ("meets", "likely")]
+    if failing:
+        return None, "The route mix doesn't meet: " + ", ".join(failing) + "."
     small = [d for d, p in plan.items() if p["tasks"] < 3]
     cut = (ref_cps - blended_cps) / ref_cps * 100
     rec = _rec(
@@ -327,6 +360,7 @@ def _routing(db: Session, cands: list[dict], cur: dict, constraints: dict, best_
                                                    "Per-difficulty samples are small; validate before adopting."),
         risks="Misjudged task difficulty sends hard tasks to the cheaper configuration.",
         validation="Create the routed configuration and run it against the current configuration on the holdout split.",
+        checks=checks,
         action={"type": "routing", "by": "difficulty",
                 "routes": {d: {k: v for k, v in r.items() if k != "evidence"} for d, r in routes.items()},
                 "default": {k: v for k, v in routes[max(routes, key=lambda d: ["beginner", "intermediate", "advanced", "expert"].index(d) if d in ["beginner", "intermediate", "advanced", "expert"] else 0)].items() if k != "evidence"},
@@ -497,7 +531,7 @@ def analyze(db: Session, source: str = "live", constraints: dict | None = None, 
             why = f"The current configuration doesn't meet: {', '.join(broken)}. " + why
         recs.append(_switch_rec("best_feasible", f"Best configuration for the '{objective}' objective"
                                 + (" (current breaks a constraint)" if broken else ""), cur, best, why))
-    routing, why = _routing(db, feasible or cands, cur, constraints, best)
+    routing, why = _routing(db, feasible, cur, constraints, best, monthly_volume)
     if routing:
         recs.append(routing)
     note("Route simple tasks to smaller models and complex tasks to advanced models", bool(routing), why)
@@ -515,6 +549,11 @@ def analyze(db: Session, source: str = "live", constraints: dict | None = None, 
          "Needs a human decision about roles; the workflow editor in Agent Studio is where to change them.")
 
     analysis_id = uuid.uuid4().hex[:12]
+    evidence_ds = {d for (d,) in db.execute(select(Experiment.dataset_id).where(
+        Experiment.id.in_(cur["experiments"] or [-1]))).all()}
+    for r in recs:
+        if r.get("action") and len(evidence_ds) == 1:
+            r["action"]["dataset_id"] = next(iter(evidence_ds))
     if save:
         db.query(OptimizationRecommendation).filter(OptimizationRecommendation.data_source == source,
                                                     OptimizationRecommendation.status == "open").delete()
@@ -527,7 +566,8 @@ def analyze(db: Session, source: str = "live", constraints: dict | None = None, 
                 sample_size=r["sample_size"], uncertainty=r["uncertainty"][:300], risks=r["risks"],
                 validation_experiment=r["validation_experiment"], data_source=source, strategy=r["strategy"],
                 predicted=_json(r["predicted"] | {"action": r["action"]}),
-                constraints_check=_json(r["constraints_check"] | {"limits": constraints}),
+                constraints_check=_json(r["constraints_check"] | {"limits": constraints, "objective": objective,
+                                                                  "monthly_volume": monthly_volume}),
                 status="open", analysis_id=analysis_id))
         db.flush()
     return {

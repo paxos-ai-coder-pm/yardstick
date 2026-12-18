@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..agents.routing import resolve as resolve_route
+from ..agents.runner import role_setting, task_text
 from ..models import BenchmarkTask, ExecutionTrace, ExperimentArm
 from .pricing import LOCAL_PROVIDERS, cost_of, current_price, get_budget, month_spend
 
@@ -57,12 +58,16 @@ def estimate(
         by_model: dict[tuple[str, str], list[int]] = {}
         for t in tasks:
             spec, prov, model, _ = resolve_route(arm["spec"], arm["provider_key"], arm["model_id"], t)
-            base = (len(t.description) + len(t.input_data or "")) // 4 + 120
-            m = by_model.setdefault((prov, model), [0, 0, 0])
+            # The same text the agents receive (input data included once).
+            base = len(task_text(t.description, t.input_data)) // 4 + 120
             for role in spec["roles"]:
+                # A role can override the model and token limit; price and size it with its own.
+                role_model = role.get("model") or model
+                role_out = int(role_setting(role, "max_tokens", max_tokens) * 0.6)
+                m = by_model.setdefault((prov, role_model), [0, 0, 0])
                 deps = len(role.get("depends_on", []))
                 m[0] += base + deps * avg_out
-                m[1] += avg_out
+                m[1] += role_out
                 m[2] += 1
         cost: float | None = 0.0
         a_seconds = 0.0

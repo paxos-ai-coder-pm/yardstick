@@ -26,7 +26,7 @@ export default function LivePage() {
                     <li key={e.id}>
                       <Link href={`/experiments/${e.id}`} className="block rounded-lg border bg-elevated/30 p-3 hover:bg-elevated">
                         <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{e.name}</span><StatusPill status={e.status} /></div>
-                        <div className="mt-3 h-1.5 overflow-hidden rounded bg-secondary"><div className="h-full bg-primary transition-all" style={{ width: `${e.total_runs ? (done / e.total_runs) * 100 : 0}%` }} /></div>
+                        <div className="mt-3 h-1.5 overflow-hidden rounded bg-secondary"><div className="h-full origin-left bg-primary transition-transform duration-300 ease-[var(--ease)]" style={{ transform: `scaleX(${e.total_runs ? done / e.total_runs : 0})` }} /></div>
                         <div className="tabular mt-1 text-xs text-muted-foreground">{done} of {e.total_runs} runs · {e.arms.length} configurations</div>
                       </Link>
                     </li>

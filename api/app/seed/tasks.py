@@ -260,7 +260,9 @@ TASKS = [
         acceptance_criteria="Two items with the right quantities and amounts.", eval_method="json_schema",
         eval_config={
             "schema": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "object",
-                       "required": ["description", "quantity", "amount"]}},
+                       "required": ["description", "quantity", "amount"],
+                       "properties": {"description": {"type": "string", "minLength": 1},
+                                      "quantity": {"type": "integer"}, "amount": {"type": "number"}}}},
             "expected_items": [{"quantity": 3, "amount": 3600}, {"quantity": 1, "amount": 750}],
         },
     ),

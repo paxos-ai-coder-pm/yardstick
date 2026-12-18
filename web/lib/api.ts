@@ -86,6 +86,9 @@ export interface ArchSpec {
   final_role?: string;
 }
 
+/** Where an experiment's runs come from: simulated demo data, live runs here, or runs imported from another tool. */
+export type DataSource = "live" | "demo" | "imported";
+
 export interface Experiment {
   id: number;
   name: string;
@@ -97,7 +100,7 @@ export interface Experiment {
   config: Record<string, any>;
   status: string;
   status_note: string;
-  data_source: "live" | "demo";
+  data_source: DataSource;
   estimate: Estimate | null;
   archived: boolean;
   created_at: string;

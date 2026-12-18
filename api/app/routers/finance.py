@@ -96,9 +96,19 @@ def scenarios(db: Session = Depends(get_db)):
              "created_at": s.created_at.isoformat()} for s in rows]
 
 
+def _check_arms(e: Experiment, candidate_arm_id: int, baseline_arm_id: int | None) -> None:
+    ids = {a.id for a in e.arms}
+    if candidate_arm_id not in ids:
+        raise HTTPException(400, "The candidate configuration is not part of this experiment")
+    if baseline_arm_id is not None and baseline_arm_id not in ids:
+        raise HTTPException(400, "The baseline configuration is not part of this experiment")
+    if baseline_arm_id == candidate_arm_id:
+        raise HTTPException(400, "The candidate and the baseline are the same configuration")
+
+
 @router.post("/finance/scenarios")
 def save_scenario(body: ScenarioBody, db: Session = Depends(get_db)):
-    _exp(db, body.experiment_id)
+    _check_arms(_exp(db, body.experiment_id), body.candidate_arm_id, body.baseline_arm_id)
     s = FinancialScenario(name=body.name, experiment_id=body.experiment_id, baseline_arm_id=body.baseline_arm_id,
                           candidate_arm_id=body.candidate_arm_id, assumptions=_clean(body.assumptions))
     db.add(s)
@@ -123,6 +133,7 @@ class ReportBody(BaseModel):
     business_problem: str | None = Field(None, max_length=4000)
     candidate_arm_id: int | None = None
     baseline: str = Field("arm", pattern="^(arm|manual)$")
+    baseline_arm_id: int | None = None  # a specific baseline arm; None = the experiment's baseline
     scenario_id: int | None = None
     assumptions: dict = Field(default_factory=dict)
 
@@ -136,23 +147,32 @@ def _inputs(db: Session, body: ReportBody) -> dict:
         if s.experiment_id != body.experiment_id:
             raise HTTPException(400, "That scenario belongs to a different experiment")
         inputs["assumptions"] = s.assumptions
-        inputs["candidate_arm_id"] = body.candidate_arm_id or s.candidate_arm_id
+        # The scenario's exact arms, so the report compares what the scenario compared.
+        inputs["candidate_arm_id"] = s.candidate_arm_id
         inputs["baseline"] = "manual" if s.baseline_arm_id is None else "arm"
+        inputs["baseline_arm_id"] = s.baseline_arm_id
     else:
         inputs["assumptions"] = _clean(body.assumptions)
     return inputs
 
 
+def _build(db: Session, e: Experiment, inputs: dict) -> dict:
+    try:
+        return build(db, e, inputs)
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+
+
 @router.post("/reports/preview")
 def preview(body: ReportBody, db: Session = Depends(get_db)):
-    return build(db, _exp(db, body.experiment_id), _inputs(db, body))
+    return _build(db, _exp(db, body.experiment_id), _inputs(db, body))
 
 
 @router.post("/reports")
 def create_report(body: ReportBody, db: Session = Depends(get_db)):
     e = _exp(db, body.experiment_id)
     inputs = _inputs(db, body)
-    content = build(db, e, inputs)
+    content = _build(db, e, inputs)
     r = Report(title=content["title"], experiment_id=e.id, scenario_id=body.scenario_id, inputs=inputs,
                content=content, data_source=e.data_source)
     db.add(r)
@@ -220,7 +240,11 @@ def summary(experiment_id: int | None = None, source: str = Query("live", patter
             .order_by(Experiment.created_at.desc()).limit(1)).scalar_one_or_none()
         if experiment_id is None:
             return {"empty": True}
-    content = build(db, _exp(db, experiment_id), {})
+    e = _exp(db, experiment_id)
+    if e.data_source != source:
+        # An experiment from another source must not show under this source's label.
+        raise HTTPException(400, f"Experiment {experiment_id} is {e.data_source} data, not {source}")
+    content = build(db, e, {})
     keep = {"executive_summary", "recommendations", "annual_savings", "risks", "statistics"}
     content["sections"] = [s for s in content["sections"] if s["key"] in keep]
     return content
