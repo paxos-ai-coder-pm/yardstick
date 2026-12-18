@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://yardstick-benchmarks.vikrantmnnitcs.chatgpt.site/sitemap.xml
